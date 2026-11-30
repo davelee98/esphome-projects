@@ -95,9 +95,9 @@ Snapshot sample_snapshot() {
   snprintf(s.title, sizeof(s.title), "INDOOR AIR");
   snprintf(s.stamp, sizeof(s.stamp), "23 NOV 14:35");
   s.fahrenheit = false;
-  set_cell(s, Metric::PM2_5, CellState::NORMAL, "8", 8);
-  set_cell(s, Metric::PM10, CellState::NORMAL, "12", 12);
-  set_cell(s, Metric::PM1, CellState::NORMAL, "5", 5);
+  set_cell(s, Metric::PM2_5, CellState::NORMAL, "8.2", 8.2f);
+  set_cell(s, Metric::PM10, CellState::NORMAL, "12.4", 12.4f);
+  set_cell(s, Metric::PM1, CellState::NORMAL, "5.1", 5.1f);
   set_cell(s, Metric::CO2, CellState::PLACEHOLDER, "--");
   set_cell(s, Metric::VOC, CellState::NORMAL, "125", 125);
   set_cell(s, Metric::NOX, CellState::NORMAL, "1", 1);
@@ -125,6 +125,13 @@ TEST(render_field_widths) {
   CHECK_EQ(value_field_width(Metric::NOX), 98);
   CHECK_EQ(value_field_width(Metric::HUM), 98);
   CHECK(value_fits(Metric::PM2_5, "1000"));  // the SEN65's top of range
+  // PM tenths are 24 px: "99.9" is 2 x 16 + 2 x 12 = 56, not 64.
+  CHECK_EQ(measure_value(Metric::PM2_5, "99.9"), 56);
+  CHECK(value_fits(Metric::PM2_5, "99.9"));
+  CHECK(!value_fits(Metric::PM2_5, "100.0"));  // why 100 and up drop the decimal
+  CHECK_EQ(measure_value(Metric::TEMP, "22.4"), 56);  // temperature tenths are small too
+  CHECK_EQ(measure_value(Metric::TEMP, "-10.5"), 72);
+  CHECK_EQ(measure_value(Metric::CO2, "1.5"), 48);  // other cells stay full size
   CHECK(!value_fits(Metric::PM2_5, "10000"));
   CHECK(value_fits(Metric::TEMP, "-10.5"));
   CHECK(value_fits(Metric::TEMP, "104.0"));
@@ -199,6 +206,25 @@ TEST(render_anchors) {
   int pct = c.leftmost(352, 232, 388, 292, Ink::BLACK);
   CHECK(pct >= 356 && pct < 380);
   // Labels are red, left at x = 20 / 212.
+  // PM10 "12.4" (y 104..164): the ".4" is the last 24 px before x = 152, its
+  // digit shorter than "12" but on the same baseline.
+  auto top_row = [&](int x0, int x1) {
+    for (int y = 104; y < 164; y++)
+      for (int x = x0; x < x1; x++)
+        if (c.ink(x, y) == Ink::BLACK)
+          return y;
+    return -1;
+  };
+  auto bottom_row = [&](int x0, int x1) {
+    for (int y = 163; y >= 104; y--)
+      for (int x = x0; x < x1; x++)
+        if (c.ink(x, y) == Ink::BLACK)
+          return y;
+    return -1;
+  };
+  CHECK_EQ(c.rightmost(100, 104, 156, 164, Ink::BLACK) < 152, true);
+  CHECK(top_row(140, 152) > top_row(96, 128) + 4);  // small tenths
+  CHECK_EQ(bottom_row(140, 152), bottom_row(96, 128));  // shared baseline
   int label = c.leftmost(12, 40, 60, 100, Ink::RED);
   CHECK(label >= 20 && label < 24);
   CHECK(c.leftmost(204, 232, 260, 292, Ink::RED) >= 212);
@@ -215,9 +241,9 @@ TEST(render_anchors) {
 
 TEST(render_states_and_colors) {
   Snapshot s = sample_snapshot();
-  set_cell(s, Metric::PM2_5, CellState::HIGH, "48", 48);
-  set_cell(s, Metric::PM10, CellState::HIGH, "60", 60);
-  set_cell(s, Metric::PM1, CellState::HIGH, "30", 30);
+  set_cell(s, Metric::PM2_5, CellState::HIGH, "48.3", 48.3f);
+  set_cell(s, Metric::PM10, CellState::HIGH, "60.7", 60.7f);
+  set_cell(s, Metric::PM1, CellState::HIGH, "30.2", 30.2f);
   set_cell(s, Metric::VOC, CellState::ELEVATED, "180", 180);
   set_cell(s, Metric::NOX, CellState::FAULT, "--");
   set_cell(s, Metric::HUM, CellState::OVERFLOW, "----", 46);
@@ -361,9 +387,9 @@ TEST(render_preview_scenarios) {
   render(st).write_pnm("stale");
 
   Snapshot hi = sample_snapshot();
-  set_cell(hi, Metric::PM2_5, CellState::HIGH, "52", 52);
-  set_cell(hi, Metric::PM10, CellState::HIGH, "71", 71);
-  set_cell(hi, Metric::PM1, CellState::HIGH, "33", 33);
+  set_cell(hi, Metric::PM2_5, CellState::HIGH, "52.6", 52.6f);
+  set_cell(hi, Metric::PM10, CellState::HIGH, "71.4", 71.4f);
+  set_cell(hi, Metric::PM1, CellState::HIGH, "33.9", 33.9f);
   set_cell(hi, Metric::VOC, CellState::HIGH, "420", 420);
   set_cell(hi, Metric::NOX, CellState::ELEVATED, "35", 35);
   set_cell(hi, Metric::CO2, CellState::NORMAL, "9999", 9999);

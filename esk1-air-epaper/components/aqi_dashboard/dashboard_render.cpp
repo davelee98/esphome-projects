@@ -214,9 +214,35 @@ int value_field_width(Metric metric) {
   return value_right_of(c) - (label_end + LABEL_GAP);
 }
 
-bool value_fits(Metric metric, const char *text) {
-  return measure_text(FONT_BOLD32, text) <= value_field_width(metric);
+static bool is_pm(Metric m) { return m == Metric::PM2_5 || m == Metric::PM10 || m == Metric::PM1; }
+
+// PM and temperature draw their decimal point and tenths in the 24 px font
+// on the 32 px baseline, so "12.3" is barely wider than "12". Returns the
+// '.', or nullptr when the whole value is drawn at 32 px.
+static const char *small_fraction(Metric metric, const char *text) {
+  bool small = is_pm(metric) || metric == Metric::TEMP;
+  return small && text != nullptr ? strchr(text, '.') : nullptr;
 }
+
+// The digits before `point`, truncated to fit `out`.
+static void copy_whole(const char *text, const char *point, char *out, size_t size) {
+  size_t n = (size_t) (point - text);
+  if (n >= size)
+    n = size - 1;
+  memcpy(out, text, n);
+  out[n] = '\0';
+}
+
+int measure_value(Metric metric, const char *text) {
+  const char *point = small_fraction(metric, text);
+  if (point == nullptr)
+    return measure_text(FONT_BOLD32, text);
+  char whole[16];
+  copy_whole(text, point, whole, sizeof(whole));
+  return measure_text(FONT_BOLD32, whole) + measure_text(FONT_TEXT24, point);
+}
+
+bool value_fits(Metric metric, const char *text) { return measure_value(metric, text) <= value_field_width(metric); }
 
 // ---- Page ----
 
@@ -255,8 +281,6 @@ static const char *text_unit(Metric m, bool fahrenheit) {
   }
 }
 
-static bool is_pm(Metric m) { return m == Metric::PM2_5 || m == Metric::PM10 || m == Metric::PM1; }
-
 // The title, shortened to 16 glyphs with "..." (section 2.1).
 static void shorten_title(const char *title, char *out, size_t size) {
   out[0] = '\0';
@@ -288,9 +312,18 @@ static void draw_cell(const Raster &r, const CellLayout &c, const Cell &cell, bo
   const char *value = cell.text;
   if (cell.state == CellState::OVERFLOW || !value_fits(c.metric, value))
     value = "----";
-  int value_w = measure_text(FONT_BOLD32, value);
-  draw_text(r, FONT_BOLD32, value_right_of(c) - value_w, centered_top(FONT_BOLD32, value, center_y), value,
-            inks.value);
+  int value_x = value_right_of(c) - measure_value(c.metric, value);
+  const char *point = small_fraction(c.metric, value);
+  if (point == nullptr) {
+    draw_text(r, FONT_BOLD32, value_x, centered_top(FONT_BOLD32, value, center_y), value, inks.value);
+  } else {
+    // Centre on the large digits; the small ".3" shares their baseline.
+    char whole[16];
+    copy_whole(value, point, whole, sizeof(whole));
+    int top = centered_top(FONT_BOLD32, whole, center_y);
+    value_x += draw_text(r, FONT_BOLD32, value_x, top, whole, inks.value);
+    draw_text(r, FONT_TEXT24, value_x, top + FONT_BOLD32.baseline - FONT_TEXT24.baseline, point, inks.value);
+  }
 
   int unit_x = unit_x_of(c);
   if (is_pm(c.metric)) {

@@ -64,7 +64,10 @@ const CellLayout &cell_layout(size_t index);
 const CellLayout &cell_layout_for(Metric metric);
 // Pixels available to the 32 px value of a metric's cell (section 2.3).
 int value_field_width(Metric metric);
-// True if `text` fits that field in the bold 32 px font.
+// Drawn width of a value: PM and temperature tenths (".3") are 24 px, the
+// rest 32 px.
+int measure_value(Metric metric, const char *text);
+// True if `text` fits that field.
 bool value_fits(Metric metric, const char *text);
 
 // Draws the whole page from a snapshot (section 6.3). Reads nothing else.

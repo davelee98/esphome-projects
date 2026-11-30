@@ -119,6 +119,12 @@ bool format_value(Metric m, float raw, bool fahrenheit, char *out, size_t size) 
     long mag = tenths < 0 ? -tenths : tenths;
     // A rounded zero is "0.0", never "-0.0".
     n = snprintf(out, size, "%s%ld.%ld", tenths < 0 ? "-" : "", mag / 10, mag % 10);
+  } else if ((m == Metric::PM2_5 || m == Metric::PM10 || m == Metric::PM1) && std::isfinite(raw) && raw >= 0.0f &&
+             std::lround(raw * 10.0) < 1000) {
+    // PM below 100 gets one decimal, drawn smaller (dashboard_render.cpp);
+    // from 100 up the tenths would not fit PM2.5's field and add nothing.
+    long tenths = std::lround(raw * 10.0);
+    n = snprintf(out, size, "%ld.%ld", tenths / 10, tenths % 10);
   } else {
     double v = raw;
     if (!std::isfinite(v) || std::fabs(v) > 1.0e9)

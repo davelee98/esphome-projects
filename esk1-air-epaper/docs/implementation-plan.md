@@ -420,7 +420,8 @@ is well under 1 KiB in total (spec §7).
 - **Check on the hardware:** how `sen6x` reports the gas-index warm-up and
   invalid readings (NaN, or a sentinel). Record the answer in the protocol
   notes, and map it to `NEVER_SAMPLED` or `STALE_OR_INVALID`.
-- Formatting: `lround` at the displayed precision; temperature converted to
+- Formatting: `lround` at the displayed precision (PM: tenths below 100,
+  whole numbers from 100); temperature converted to
   °F before rounding; no `-0.0`; ASCII only; `snprintf` into 16 bytes with the
   result checked; truncation becomes overflow (spec §4.1).
 

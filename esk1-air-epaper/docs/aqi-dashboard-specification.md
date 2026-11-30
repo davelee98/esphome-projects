@@ -155,7 +155,16 @@ widths are:
 Four PM2.5 digits cover the SEN65's 0–1,000 µg/m³ range; five TEMP characters
 cover `-10.5` and `104.0`.
 
-Always use native 32-pixel bold at scale 1 for readings. A four-digit CO2 value
+PM values below 100 and all temperatures carry one decimal. The decimal point
+and tenths digit are drawn in 24-pixel bold (12 px each) on the 32-pixel
+baseline, so `99.9` is 2 × 16 + 2 × 12 = 56 pixels and fits PM2.5's 68. At full
+size the decimal would cost 32 pixels, and `100.0` (72 pixels) would not fit
+PM2.5 even with the smaller tenths, so PM values that round to 100 or more drop
+the decimal. TEMP's 80 pixels take `-10.5` and `104.0` at 72; `-100.5` (88)
+overflows. The value is vertically centred on its 32-pixel digits.
+
+Always use native 32-pixel bold at scale 1 for readings, apart from the
+tenths above. A four-digit CO2 value
 such as `9999` needs only 64 pixels and fits without any layout change.
 Count the minus sign and decimal point toward the character limit. Check the
 width after rounding, since rounding can add a digit. These limits describe
@@ -257,7 +266,7 @@ from either gas index.
 
 | Metric | Input | Visible value | Required handling |
 |---|---|---|---|
-| PM2.5, PM10, PM1 | µg/m³ | Nearest integer, e.g. `12` | Zero is valid; negative values are invalid |
+| PM2.5, PM10, PM1 | µg/m³ | One decimal below 100, e.g. `12.4`; nearest integer from 100, e.g. `124` | Zero is valid; negative values are invalid |
 | CO2 | External ppm | Nearest integer, including four digits | Missing source is unavailable; reject negative input |
 | VOC, NOx | Sensor index | Nearest integer, e.g. `125` | Preserve index semantics; honor driver validity and warm-up |
 | TEMP | Sensor °C | One decimal, e.g. `22.4` or `-5.2` | Convert to °F before rounding when configured |

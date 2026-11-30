@@ -49,6 +49,10 @@ the project name: the page shows individual readings, not an official AQI.
   TEMP | HUM. Each has a label (red; black on yellow, white on red), a bold 32 px value and its unit (`µg/m³`
   bitmap, `ppm`, `idx`, `°C`/`°F`, `%`). PM4 is reported to Home Assistant
   but not drawn.
+- **Tenths drawn small.** Temperature and PM below 100 µg/m³ show one
+  decimal, e.g. `22.4` or `12.4`, with `.4` in the 24 px font on the same
+  baseline, so it costs 24 px instead of 32. PM from 100 up is a whole number
+  (`124`).
 - **Cell colour is the state:**
 
   | Cell | Meaning |

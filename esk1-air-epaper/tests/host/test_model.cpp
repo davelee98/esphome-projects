@@ -19,9 +19,13 @@ const uint32_t MIN = 60000;
 }  // namespace
 
 TEST(model_formatting) {
-  CHECK_STR(fmt(Metric::PM2_5, 12.4f), "12");
-  CHECK_STR(fmt(Metric::PM2_5, 12.5f), "13");  // lround: half away from zero
-  CHECK_STR(fmt(Metric::PM2_5, 0.0f), "0");
+  CHECK_STR(fmt(Metric::PM2_5, 12.44f), "12.4");  // PM below 100: one decimal
+  CHECK_STR(fmt(Metric::PM10, 12.46f), "12.5");
+  CHECK_STR(fmt(Metric::PM1, 0.0f), "0.0");
+  CHECK_STR(fmt(Metric::PM2_5, 99.94f), "99.9");
+  CHECK_STR(fmt(Metric::PM2_5, 99.96f), "100");  // rounds to 100: whole numbers from there
+  CHECK_STR(fmt(Metric::PM2_5, 123.5f), "124");  // lround: half away from zero
+  CHECK_STR(fmt(Metric::PM10, 1000.0f), "1000");
   CHECK_STR(fmt(Metric::CO2, 9999.4f), "9999");
   CHECK_STR(fmt(Metric::TEMP, 22.44f), "22.4");
   CHECK_STR(fmt(Metric::TEMP, -5.25f), "-5.3");
