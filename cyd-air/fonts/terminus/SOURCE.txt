@@ -8,7 +8,7 @@ Unmodified upstream BDF inputs:
 ter-u14n.bdf: native 8x14 normal; cell labels, "ppm" / "idx" units
 ter-u16b.bdf: native 8x16 bold; header, value tenths, degree and % units
 ter-u28b.bdf: native 14x28 bold; values
-ter-u12n.bdf: native 6x12 normal; source for the single PM-unit sprite only
+ter-u12n.bdf: native 6x12 normal; the "µg/m³" PM unit
 
-tools/build_display_fonts.py copies the glyphs 1:1 into
-components/cyd_dashboard/dashboard_assets.cpp; nothing is scaled.
+ESPHome's font: component loads them at their native sizes, 1 bit per
+pixel (cyd-air.base.yaml); nothing is scaled.

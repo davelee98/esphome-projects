@@ -9,16 +9,17 @@
 #   BOOT      -> GPIO0: short press cycles the backlight brightness,
 #                hold 2 s for the Test Mixed page
 #
-# The page (docs/cyd-dashboard-specification.md) is drawn by the cyd_dashboard
-# component (components/cyd_dashboard). The sensors report every 60 s; the
-# screen is repainted only when what it shows would change. The backlight
-# stays off until the first page has been drawn.
+# The page (docs/cyd-dashboard-specification.md) is built from ESPHome's own
+# components: Terminus bitmap fonts (font:), the palette (color:), a timeout
+# filter for stale readings, analog_threshold binary sensors for the colour
+# bands, and one display lambda that draws the page every second. An LCD can
+# repaint at any time, so there is no refresh scheduling.
 #
-# This is the whole device except where its external components come from, so
-# the same file serves two entry points:
-#   cyd-air.yaml                  - this repo, components from ./components
-#   examples/device-builder.yaml  - ESPHome Device Builder, this file and the
-#                                   components fetched from GitHub
+# This is the whole device except where its external component and fonts
+# come from, so the same file serves two entry points:
+#   cyd-air.yaml                  - this repo: ./components, ./fonts
+#   examples/device-builder.yaml  - ESPHome Device Builder: this file, the
+#                                   component and the fonts from GitHub
 # Every substitution below is a default the entry point can override.
 # !secret values come from the entry point's secrets.yaml.
 #
@@ -37,11 +38,31 @@ substitutions:
   # The page's orientation: 90 or 270 (USB connector on the right or left).
   # The landscape page can't use 0 or 180.
   display_rotation: "90"
+  # Header title: ASCII, at most 16 characters (longer ones are cut to 13
+  # and "..."). No double quotes or backslashes.
+  title: "INDOOR AIR"
+  # "true" shows the temperature in degrees F.
+  fahrenheit: "false"
+  # Where the Terminus BDF fonts are: a path relative to the entry point's
+  # YAML, or a URL (examples/device-builder.yaml points at GitHub).
+  font_dir: "fonts/terminus"
 
 esphome:
   name: ${device_name}
   friendly_name: ${friendly_name}
-  min_version: 2026.11.0         # sen6x; mipi_spi; APIs the components use
+  min_version: 2026.11.0         # sen6x; mipi_spi; BDF fonts
+  # The backlight stays off until the first page is on screen, so the
+  # panel's random power-on contents are never seen. If the page can't be
+  # drawn (wrong rotation), it stays off and the log says why.
+  on_boot:
+    priority: -100
+    then:
+      - component.update: lcd
+      - if:
+          condition:
+            lambda: return id(page_drawn);
+          then:
+            - light.turn_on: backlight   # at its restored brightness
 
 esp32:
   variant: esp32s3
@@ -114,10 +135,8 @@ output:
     id: backlight_pwm
     pin: GPIO14
 
-# Brightness is kept across reboots, but the light starts off: cyd_dashboard
-# switches it on once a page has actually been drawn, so the panel's random
-# power-on contents are never seen. If no page can be drawn (wrong rotation),
-# it stays off and the log says why.
+# Brightness is kept across reboots; the light starts off and on_boot turns
+# it on once the first page is drawn.
 light:
   - platform: monochromatic
     id: backlight
@@ -127,10 +146,71 @@ light:
     restore_mode: RESTORE_AND_OFF
     default_transition_length: 250ms
 
+# Terminus 4.49.1, native bitmap sizes, 1 bit per pixel (fonts/terminus).
+font:
+  - id: font_label               # cell labels, "ppm" and "idx"
+    file: ${font_dir}/ter-u14n.bdf
+    size: 14
+    bpp: 1
+    glyphs: " .0123456789CHMNOPTUVdmpx"
+  - id: font_small               # header, value tenths, degree and % units
+    file: ${font_dir}/ter-u16b.bdf
+    size: 16
+    bpp: 1
+    glyphsets: [GF_Latin_Kernel]
+    glyphs: "°"
+  - id: font_value               # values
+    file: ${font_dir}/ter-u28b.bdf
+    size: 28
+    bpp: 1
+    glyphs: "0123456789.-"
+  - id: font_pm_unit             # the PM unit, one line
+    file: ${font_dir}/ter-u12n.bdf
+    size: 12
+    bpp: 1
+    glyphs: "µg/m³"
+
+# The palette (spec section 6). The panel shows RGB565.
+color:
+  - {id: c_background, hex: "000000"}
+  - {id: c_cell, hex: "15181C"}
+  - {id: c_rule, hex: "3C4043"}
+  - {id: c_title, hex: "FFFFFF"}
+  - {id: c_stamp, hex: "9AA0A6"}
+  - {id: c_alert, hex: "FF5252"}
+  - {id: c_label, hex: "9AA0A6"}
+  - {id: c_value, hex: "FFFFFF"}
+  - {id: c_green, hex: "34C759"}
+  - {id: c_amber, hex: "FFB020"}
+  - {id: c_red, hex: "C62828"}
+  - {id: c_high_label, hex: "FFD7D7"}
+  - {id: c_fault_bar, hex: "5F6368"}
+  - {id: c_placeholder, hex: "6B7075"}
+
+globals:
+  # The first page was drawn (the backlight may come on).
+  - {id: page_drawn, type: bool, initial_value: "false"}
+  # Newest SEN65 batch: arrived at all, and its wall-clock time (0 if the
+  # clock was not set yet).
+  - {id: sample_seen, type: bool, initial_value: "false"}
+  - {id: sample_epoch, type: time_t, initial_value: "0"}
+  # Test page on screen: 0 none, 1 mixed, 2 high.
+  - {id: test_pattern, type: int, initial_value: "0"}
+
+script:
+  # A test page stays up for 60 s; a new press restarts the time.
+  - id: test_page
+    mode: restart
+    parameters:
+      pattern: int
+    then:
+      - lambda: id(test_pattern) = pattern;
+      - delay: 60s
+      - lambda: id(test_pattern) = 0;
+
 # The LCD. Landscape by hardware rotation: the dimensions are the panel's
 # native portrait 170x320, with its 35 px offset on the 170 px axis.
-# The lambda only hands the canvas to cyd_dashboard, which decides when to
-# repaint (update_interval: never) and paints every pixel (no auto clear).
+# The page is redrawn every second; every pixel is painted, so no auto clear.
 display:
   - platform: mipi_spi
     id: lcd
@@ -148,104 +228,219 @@ display:
       offset_height: 0
     rotation: ${display_rotation}
     auto_clear_enabled: false
-    update_interval: never
-    lambda: id(dashboard).draw(it);
+    update_interval: 1s
+    lambda: |-
+      // The page: docs/cyd-dashboard-specification.md sections 4-6.
+      if (it.get_width() != 320 || it.get_height() != 170) {
+        static bool warned = false;
+        if (!warned)
+          ESP_LOGW("cyd_air", "Canvas is %dx%d, not the 320x170 landscape page; check rotation / dimensions",
+                   it.get_width(), it.get_height());
+        warned = true;
+        return;  // nothing drawn, so the backlight stays off
+      }
+      id(page_drawn) = true;
+      it.fill(id(c_background));
+
+      // ---- Sensor error (section 4.4) ----
+      sensor::Sensor *const sen65[] = {id(pm_2_5), id(pm_10_0), id(pm_1_0), id(voc_index),
+                                       id(nox_index), id(temperature), id(humidity)};
+      bool ever = false, fresh = false;
+      for (auto *s : sen65) {
+        ever |= s->has_state();
+        fresh |= s->has_state() && !std::isnan(s->state);
+      }
+      const char *error = nullptr;
+      if (id(sen65_sensor).is_failed())
+        error = "SENSOR MISSING";
+      else if (!fresh && (id(sen65_sensor).status_has_warning() || (!ever && millis() > 180000)))
+        error = ever ? "SENSOR ERROR" : "SENSOR MISSING";
+
+      // ---- Header (section 5.1) ----
+      std::string title = "${title}";
+      if (title.size() > 16)
+        title = title.substr(0, 13) + "...";
+      it.print(4, 15, id(font_small), id(c_title), TextAlign::BASELINE_LEFT, title.c_str());
+      char stamp[24];
+      if (error != nullptr) {
+        snprintf(stamp, sizeof(stamp), "%s", error);
+      } else if (!id(sample_seen)) {
+        snprintf(stamp, sizeof(stamp), "NO SAMPLE YET");
+      } else if (id(sample_epoch) > 0) {
+        ESPTime::from_epoch_local(id(sample_epoch)).strftime(stamp, sizeof(stamp), "%d %b %H:%M");
+        for (char *c = stamp; *c; c++)
+          *c = toupper((unsigned char) *c);
+      } else {
+        snprintf(stamp, sizeof(stamp), "-- --- --:--");  // no clock when it arrived
+      }
+      it.print(316, 15, id(font_small), error ? id(c_alert) : id(c_stamp), TextAlign::BASELINE_RIGHT, stamp);
+      it.horizontal_line(4, 21, 312, id(c_rule));
+
+      // ---- Cell states and text (section 4) ----
+      enum State { NORMAL, ELEVATED, HIGH, PLACEHOLDER, FAULT, OVERFLOW };
+      // A source's reading, or why there is none: PLACEHOLDER if it never
+      // reported (FAULT while the SEN65 has an error), FAULT if stale or out
+      // of range.
+      auto source = [&](sensor::Sensor *s, float lo, float hi, float *v) -> State {
+        if (s == nullptr || !s->has_state())
+          return (s != nullptr && error != nullptr) ? FAULT : PLACEHOLDER;
+        *v = s->state;
+        return (std::isnan(*v) || *v < lo || *v > hi) ? FAULT : NORMAL;
+      };
+      auto band = [](bool elevated, bool high) { return high ? HIGH : (elevated ? ELEVATED : NORMAL); };
+      // Test pages recolour cells holding a value: PM2.5, PM10, PM1, CO2, VOC, NOx, TEMP, HUM.
+      static const State MIXED[] = {HIGH, HIGH, HIGH, NORMAL, ELEVATED, ELEVATED, NORMAL, ELEVATED};
+      static const State TESTHIGH[] = {HIGH, HIGH, HIGH, NORMAL, HIGH, ELEVATED, NORMAL, NORMAL};
+      auto test = [&](int i, State s) {
+        if (s > HIGH || id(test_pattern) == 0)
+          return s;
+        return id(test_pattern) == 1 ? MIXED[i] : TESTHIGH[i];
+      };
+
+      State st[8];
+      char text[8][16];
+      float v[8] = {0};
+      // PM: tenths below 100. PM10 and PM1 take PM2.5's band.
+      State pm25 = source(id(pm_2_5), 0, 1e6, &v[0]);
+      State pm_band = pm25 == NORMAL ? band(id(pm_2_5_elevated).state, id(pm_2_5_high).state) : NORMAL;
+      sensor::Sensor *const pm[] = {id(pm_2_5), id(pm_10_0), id(pm_1_0)};
+      for (int i = 0; i < 3; i++) {
+        st[i] = source(pm[i], 0, 1e6, &v[i]);
+        if (st[i] == NORMAL)
+          st[i] = pm_band;
+        snprintf(text[i], 16, v[i] < 99.95f ? "%.1f" : "%.0f", v[i]);
+      }
+      // CO2: the SEN65 has none. To show one, put id(your_co2) here.
+      sensor::Sensor *co2 = nullptr;
+      st[3] = source(co2, 0, 1e6, &v[3]);
+      snprintf(text[3], 16, "%.0f", v[3]);
+      st[4] = source(id(voc_index), 0, 500, &v[4]);
+      if (st[4] == NORMAL)
+        st[4] = band(id(voc_elevated).state, id(voc_high).state);
+      snprintf(text[4], 16, "%.0f", v[4]);
+      st[5] = source(id(nox_index), 0, 500, &v[5]);
+      if (st[5] == NORMAL)
+        st[5] = band(id(nox_elevated).state, id(nox_high).state);
+      snprintf(text[5], 16, "%.0f", v[5]);
+      st[6] = source(id(temperature), -200, 200, &v[6]);
+      float t = ${fahrenheit} ? v[6] * 9.0f / 5.0f + 32.0f : v[6];
+      snprintf(text[6], 16, "%.1f", std::fabs(t) < 0.05f ? 0.0f : t);  // never "-0.0"
+      st[7] = source(id(humidity), 0, 100, &v[7]);
+      snprintf(text[7], 16, "%.0f", v[7]);
+
+      // ---- One cell (sections 5.2 and 6) ----
+      // unit_left: x + 116 in the left column, x + 122 in the right, so
+      // decimal points (left) and last digits (right) line up.
+      auto cell = [&](int i, int x, int y, const char *label, int unit_left, const char *unit,
+                      display::BaseFont *unit_font, bool tenths_small, bool unit_needs_value) {
+        State s = test(i, st[i]);
+        const char *value = (s == PLACEHOLDER || s == FAULT) ? "--" : text[i];
+        const char *dot = tenths_small ? strchr(value, '.') : nullptr;
+        const int whole = dot ? dot - value : strlen(value);
+        const int width = 14 * whole + (dot ? 8 * strlen(dot) : 0);
+        const int unit_x = x + unit_left, value_right = unit_x - 6;
+        if (s == OVERFLOW || width > value_right - (x + 12 + 8 * (int) strlen(label))) {
+          s = OVERFLOW;  // never clipped
+          value = "----";
+          dot = nullptr;
+        }
+        Color value_c = (s == NORMAL || s == HIGH) ? id(c_value)
+                        : (s == PLACEHOLDER)       ? id(c_placeholder)
+                                                   : id(c_amber);
+        it.filled_rectangle(x, y, 154, 34, s == HIGH ? id(c_red) : id(c_cell));
+        if (s == NORMAL || s == ELEVATED || s == FAULT || s == OVERFLOW)
+          it.filled_rectangle(x, y, 6, 34,
+                              s == NORMAL ? id(c_green) : (s == ELEVATED ? id(c_amber) : id(c_fault_bar)));
+        it.print(x + 8, y + 22, id(font_label), s == HIGH ? id(c_high_label) : id(c_label),
+                 TextAlign::BASELINE_LEFT, label);
+        const int base = y + 25;  // values and units share this baseline
+        if (dot != nullptr) {
+          it.print(value_right, base, id(font_small), value_c, TextAlign::BASELINE_RIGHT, dot);
+          it.print(value_right - 8 * strlen(dot), base, id(font_value), value_c, TextAlign::BASELINE_RIGHT,
+                   std::string(value, whole).c_str());
+        } else {
+          it.print(value_right, base, id(font_value), value_c, TextAlign::BASELINE_RIGHT, value);
+        }
+        if (!unit_needs_value || (s != PLACEHOLDER && s != FAULT))
+          it.print(unit_x, base, unit_font, value_c, TextAlign::BASELINE_LEFT, unit);
+      };
+
+      // ---- Layout (section 5): 2 columns x 4 rows of 154 x 34 ----
+      const char *deg = ${fahrenheit} ? "°F" : "°C";
+      cell(0, 4, 24, "PM2.5", 116, "µg/m³", id(font_pm_unit), true, true);
+      cell(3, 162, 24, "CO2", 122, "ppm", id(font_label), false, false);
+      cell(1, 4, 60, "PM10", 116, "µg/m³", id(font_pm_unit), true, true);
+      cell(4, 162, 60, "VOC", 122, "idx", id(font_label), false, false);
+      cell(2, 4, 96, "PM1", 116, "µg/m³", id(font_pm_unit), true, true);
+      cell(5, 162, 96, "NOx", 122, "idx", id(font_label), false, false);
+      cell(6, 4, 132, "TEMP", 116, deg, id(font_small), true, false);
+      cell(7, 162, 132, "HUM", 122, "%", id(font_small), false, false);
 
 # sen6x ignores readings for 60 s after start-up, so the first values take
-# up to about 2 minutes.
+# up to about 2 minutes. Each drawn reading turns to NaN after 180 s without
+# an update (timeout), which the page shows as an amber "--".
 sensor:
   - platform: sen6x
-    id: sen65
+    id: sen65_sensor
     type: SEN65
     update_interval: 60s
     pm_1_0:
       name: PM1.0
       id: pm_1_0
+      filters: [timeout: 180s]
     pm_2_5:
       name: PM2.5
       id: pm_2_5
+      filters: [timeout: 180s]
+      on_value:
+        - lambda: |-
+            if (std::isnan(x))
+              return;
+            id(sample_seen) = true;
+            auto now = id(ha_time).now();
+            id(sample_epoch) = now.is_valid() ? now.timestamp : 0;
     pm_4_0:                      # reported, not drawn
       name: PM4.0
       id: pm_4_0
     pm_10_0:
       name: PM10
       id: pm_10_0
+      filters: [timeout: 180s]
     temperature:
       name: Temperature
       id: temperature
+      filters: [timeout: 180s]
     humidity:
       name: Humidity
       id: humidity
+      filters: [timeout: 180s]
     voc_index:
       name: VOC Index
       id: voc_index
+      filters: [timeout: 180s]
     nox_index:
       name: NOx Index
       id: nox_index
+      filters: [timeout: 180s]
 
   - platform: wifi_signal
     name: WiFi Signal
     update_interval: 60s
     entity_category: diagnostic
 
-# The page: the CYD air dashboard (components/cyd_dashboard).
-cyd_dashboard:
-  id: dashboard
-  display_id: lcd
-  time_id: ha_time           # the Timezone select sets its zone
-  backlight_id: backlight    # switched on after the first page
-  # A missing or failing SEN65 shows SENSOR MISSING / SENSOR ERROR in red
-  # in the header, and its cells turn to amber "--".
-  sen6x_id: sen65
-  title: INDOOR AIR          # up to 16 characters
-  temperature_unit: C        # C or F
-  sensors:
-    pm_2_5: pm_2_5
-    pm_10_0: pm_10_0
-    pm_1_0: pm_1_0
-    voc_index: voc_index
-    nox_index: nox_index
-    temperature: temperature
-    humidity: humidity
-    # co2: my_co2_sensor     # optional; the SEN65 has no CO2 channel
-  # Defaults from the spec, shown so they can be tuned. Bands are project
-  # event levels, not official AQI breakpoints or health limits.
-  timing:
-    persistence: 3min        # a colour change must hold this long
-    stale_after: 180s        # no reading for this long: amber "--"
-    startup_wait: 180s       # a silent SEN65 becomes SENSOR MISSING after this
-    test_page: 60s           # how long Test Mixed / Test High stay up
-  bands:
-    pm_2_5: {enter_yellow: 15, enter_red: 35, leave_yellow: 12, leave_red: 30}
-    voc: {enter_yellow: 150, enter_red: 400, leave_yellow: 130, leave_red: 350}
-    nox: {enter_yellow: 20, enter_red: 300, leave_yellow: 15, leave_red: 250}
-    co2: {enabled: false, enter_yellow: 1000, enter_red: 1500, leave_yellow: 900, leave_red: 1300}
-
-button:
-  - platform: template
-    name: Redraw
-    icon: mdi:refresh
-    on_press:
-      - lambda: id(dashboard).request_redraw();
-  # Test pages: the live readings in fixed cell colours, to check every state
-  # colour on the panel, for timing.test_page; then the real colours return.
-  # Cells showing "--" keep their state.
-  - platform: template
-    name: Test Mixed
-    icon: mdi:palette
-    entity_category: diagnostic
-    on_press:
-      - lambda: id(dashboard).show_test_pattern(cyd_dashboard::TestPattern::MIXED);
-  - platform: template
-    name: Test High
-    icon: mdi:palette
-    entity_category: diagnostic
-    on_press:
-      - lambda: id(dashboard).show_test_pattern(cyd_dashboard::TestPattern::HIGH);
-
-# BOOT button (GPIO0, pulled up by R2, low when pressed). A strapping pin, but
-# only read after boot.
+# Colour bands (section 4.3): on at >= upper, off below lower. Project event
+# levels, not official AQI breakpoints or health limits. Internal: the page
+# reads them; Home Assistant has the readings themselves.
 binary_sensor:
+  - {platform: analog_threshold, id: pm_2_5_elevated, internal: true, sensor_id: pm_2_5, threshold: {upper: 15, lower: 12}}
+  - {platform: analog_threshold, id: pm_2_5_high, internal: true, sensor_id: pm_2_5, threshold: {upper: 35, lower: 30}}
+  - {platform: analog_threshold, id: voc_elevated, internal: true, sensor_id: voc_index, threshold: {upper: 150, lower: 130}}
+  - {platform: analog_threshold, id: voc_high, internal: true, sensor_id: voc_index, threshold: {upper: 400, lower: 350}}
+  - {platform: analog_threshold, id: nox_elevated, internal: true, sensor_id: nox_index, threshold: {upper: 20, lower: 15}}
+  - {platform: analog_threshold, id: nox_high, internal: true, sensor_id: nox_index, threshold: {upper: 300, lower: 250}}
+
+  # BOOT button (GPIO0, pulled up by R2, low when pressed). A strapping pin,
+  # but only read after boot.
   - platform: gpio
     id: boot_button
     name: Boot Button
@@ -262,8 +457,7 @@ binary_sensor:
           - lambda: |-
               auto values = id(backlight)->remote_values;
               float b = values.get_brightness();
-              bool on = values.is_on();
-              float next = !on ? 1.0f : (b > 0.75f ? 0.5f : (b > 0.35f ? 0.2f : 1.0f));
+              float next = !values.is_on() ? 1.0f : (b > 0.75f ? 0.5f : (b > 0.35f ? 0.2f : 1.0f));
               auto call = id(backlight)->turn_on();
               call.set_brightness(next);
               call.perform();
@@ -271,7 +465,23 @@ binary_sensor:
       - min_length: 2s
         max_length: 10s
         then:
-          - lambda: id(dashboard).show_test_pattern(cyd_dashboard::TestPattern::MIXED);
+          - script.execute: {id: test_page, pattern: 1}
+
+# Test pages: the live readings in fixed cell colours, to check every state
+# colour on the panel, for 60 s. Cells showing "--" keep their state.
+button:
+  - platform: template
+    name: Test Mixed
+    icon: mdi:palette
+    entity_category: diagnostic
+    on_press:
+      - script.execute: {id: test_page, pattern: 1}
+  - platform: template
+    name: Test High
+    icon: mdi:palette
+    entity_category: diagnostic
+    on_press:
+      - script.execute: {id: test_page, pattern: 2}
 
 # Timezone, changeable on the web page and in Home Assistant. Each option is
 # turned into rules at compile time (the device cannot parse timezones), so

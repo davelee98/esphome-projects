@@ -284,9 +284,11 @@ this repo at the same `ref`. Substitutions in that file (`device_name`,
 
 The esk1 air epaper dashboard on a Guition ESP32-1732S019: an ESP32-S3 with a
 built-in 1.9" 170x320 ST7789 IPS LCD, shown landscape at 320x170 in a dark
-theme. It reads an SEN65 every 60 s and repaints the screen only when what
-it shows changes. The values, colour bands and sensor-error rules match esk1
-air epaper; the layout, colours and redraw rules are in
+theme. It reads an SEN65 every 60 s and redraws the page every second. The
+page is built from ESPHome's own components (Terminus bitmap fonts, colours,
+sensor filters, threshold binary sensors and one display lambda), with no
+custom component for it. The values, colour bands and sensor-error rules
+match esk1 air epaper; the layout and colours are in
 [docs/cyd-dashboard-specification.md](cyd-air/docs/cyd-dashboard-specification.md).
 
 ### Hardware
@@ -310,10 +312,8 @@ cyd-air/
 ├── cyd-air.yaml                  # entry point for this repo: base + ./components
 ├── cyd-air.panel-test.yaml       # bring-up test: orientation, offset, colours, I2C
 ├── examples/device-builder.yaml  # entry point for Device Builder: base + components from GitHub
-├── components/
-│   ├── cyd_dashboard/            # the page and when to repaint it
-│   └── timezone_select/          # runtime timezone choice
-└── tools/run_host_tests.py       # host tests and the example renders
+├── components/timezone_select/   # runtime timezone choice
+└── fonts/terminus/               # Terminus BDF fonts (SIL OFL)
 ```
 
 ### Build
@@ -330,7 +330,8 @@ Put a `secrets.yaml` beside the YAML with `wifi_ssid`, `wifi_password`,
 `cyd_air_ap_password` and `cyd_air_api_key`. The first flash is over USB-C;
 logs come over the same cable. With Device Builder, use
 [examples/device-builder.yaml](cyd-air/examples/device-builder.yaml) as for
-esk1 air epaper. Both need ESPHome 2026.11 or later.
+esk1 air epaper; it fetches the fonts from GitHub too. Both need ESPHome
+2026.11 or later.
 
 ---
 

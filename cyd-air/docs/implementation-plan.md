@@ -8,6 +8,15 @@ ESPHome's built-in display driver instead of a BLE e-paper label.
 Decisions: landscape 320x170, dark theme, an independent copy of the
 dashboard code (no shared directory with esk1-air-epaper).
 
+**Update, after the first implementation:** the custom `cyd_dashboard`
+component described below (model, renderer, redraw policy, generated fonts,
+host tests) was built, then replaced with ESPHome's own components: BDF fonts
+through `font:`, `color:`, `timeout` filters, `analog_threshold` bands and a
+display lambda redrawn every second. An LCD can repaint at any time, so the
+refresh scheduling and persistence the e-paper needed are gone. The current
+design is `docs/cyd-dashboard-specification.md`; the hardware sections here
+still apply. The component version is in git history.
+
 ## 1. What carries over and what changes
 
 | | esk1-air-epaper | cyd-air |
