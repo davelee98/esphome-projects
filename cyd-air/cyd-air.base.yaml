@@ -1,0 +1,303 @@
+# cyd air: SEN65 air quality on a Guition ESP32-1732S019 (ESP32-S3 with a
+# built-in 1.9" 170x320 ST7789 IPS LCD), shown landscape at 320x170.
+#   S3 module -> ESP32-S3-WROOM-1 N16R8, ESP-IDF
+#   LCD       -> SPI: SCK GPIO12, MOSI GPIO13, CS GPIO10, DC GPIO11, RST GPIO1
+#   Backlight -> GPIO14 (AO3402 MOSFET, high = on), dimmable
+#   SEN65     -> I2C on header P1: SDA GPIO4 (P1-10), SCL GPIO5 (P1-9),
+#                3.3V-ESP (P1-11), GND (P1-12). Fit 4.7 kOhm pull-ups from
+#                SDA and SCL to 3.3 V: the board has none on these pins.
+#   BOOT      -> GPIO0: short press cycles the backlight brightness,
+#                hold 2 s for the Test Mixed page
+#
+# The page (docs/cyd-dashboard-specification.md) is drawn by the cyd_dashboard
+# component (components/cyd_dashboard). The sensors report every 60 s; the
+# screen is repainted only when what it shows would change. The backlight
+# stays off until the first page has been drawn.
+#
+# This is the whole device except where its external components come from, so
+# the same file serves two entry points:
+#   cyd-air.yaml                  - this repo, components from ./components
+#   examples/device-builder.yaml  - ESPHome Device Builder, this file and the
+#                                   components fetched from GitHub
+# Every substitution below is a default the entry point can override.
+# !secret values come from the entry point's secrets.yaml.
+#
+# Each entry point must add the two settings that belong to one device:
+#   api:   encryption: key: ...     (there is no api: here, so a config
+#                                    without its own key does not validate)
+#   wifi:  ap: password: ...        (the fallback hotspot's password)
+substitutions:
+  # Device identity. Change both to run a second unit from the same package.
+  device_name: cyd-air
+  friendly_name: cyd air
+  # Default timezone: an IANA name (America/New_York) or a POSIX TZ string.
+  # It can be changed at run time from the web page or Home Assistant
+  # ("Timezone"), and that choice is kept across reboots.
+  timezone: "America/New_York"
+  # The page's orientation: 90 or 270 (USB connector on the right or left).
+  # The landscape page can't use 0 or 180.
+  display_rotation: "90"
+
+esphome:
+  name: ${device_name}
+  friendly_name: ${friendly_name}
+  min_version: 2026.11.0         # sen6x; mipi_spi; APIs the components use
+
+esp32:
+  variant: esp32s3
+  flash_size: 16MB
+  framework:
+    type: esp-idf
+
+# 8 MB octal PSRAM (GPIO35-37, free on this board): holds the display's
+# 109 KB frame buffer.
+psram:
+  mode: octal
+  speed: 80MHz
+
+# USB-C reaches only the CH340C serial chip on UART0; the S3's own USB pins
+# (GPIO19/20) are on header P1. Without this the S3 logs to USB_SERIAL_JTAG
+# and nothing arrives over the cable.
+logger:
+  hardware_uart: UART0
+
+wifi:
+  ssid: !secret wifi_ssid
+  password: !secret wifi_password
+  ap:
+    ssid: ${device_name} Fallback Hotspot   # password: from the entry point
+
+ota:
+  - platform: esphome
+
+captive_portal:
+
+# Web page at http://cyd-air.local/ with the readings and controls.
+web_server:
+  port: 80
+  version: 3
+
+# Clock for the page's sample stamp. Two sources set the same system clock;
+# the most recent sync wins:
+#   ha_time   - Home Assistant, over the API, on connect and every 15 min
+#   sntp_time - internet NTP over Wi-Fi, a backup for when Home Assistant is
+#               down; first sync shortly after Wi-Fi connects, then every 15 min
+# A timezone here also stops Home Assistant from replacing it with its own on
+# each sync. The Timezone select below can change it at run time.
+time:
+  - platform: homeassistant
+    id: ha_time
+    timezone: ${timezone}
+  - platform: sntp
+    id: sntp_time
+    timezone: ${timezone}
+    update_interval: 15min
+    servers:                     # at most 3; a router's IP also works
+      - 0.pool.ntp.org
+      - 1.pool.ntp.org
+      - 2.pool.ntp.org
+
+spi:
+  clk_pin: GPIO12
+  mosi_pin: GPIO13
+
+# 100 kHz with external 4.7 kOhm pull-ups (see the header). The S3's own
+# pull-ups (about 45 kOhm) are too weak for a cabled sensor.
+i2c:
+  - id: i2c_bus
+    sda: GPIO4
+    scl: GPIO5
+    frequency: 100kHz
+
+output:
+  - platform: ledc
+    id: backlight_pwm
+    pin: GPIO14
+
+# Brightness is kept across reboots, but the light starts off: cyd_dashboard
+# switches it on once a page has actually been drawn, so the panel's random
+# power-on contents are never seen. If no page can be drawn (wrong rotation),
+# it stays off and the log says why.
+light:
+  - platform: monochromatic
+    id: backlight
+    name: Backlight
+    icon: mdi:brightness-6
+    output: backlight_pwm
+    restore_mode: RESTORE_AND_OFF
+    default_transition_length: 250ms
+
+# The LCD. Landscape by hardware rotation: the dimensions are the panel's
+# native portrait 170x320, with its 35 px offset on the 170 px axis.
+# The lambda only hands the canvas to cyd_dashboard, which decides when to
+# repaint (update_interval: never) and paints every pixel (no auto clear).
+display:
+  - platform: mipi_spi
+    id: lcd
+    model: ST7789V
+    cs_pin: GPIO10
+    dc_pin: GPIO11
+    reset_pin: GPIO1
+    data_rate: 40MHz
+    color_depth: 16
+    invert_colors: true
+    dimensions:
+      width: 170
+      height: 320
+      offset_width: 35
+      offset_height: 0
+    rotation: ${display_rotation}
+    auto_clear_enabled: false
+    update_interval: never
+    lambda: id(dashboard).draw(it);
+
+# sen6x ignores readings for 60 s after start-up, so the first values take
+# up to about 2 minutes.
+sensor:
+  - platform: sen6x
+    id: sen65
+    type: SEN65
+    update_interval: 60s
+    pm_1_0:
+      name: PM1.0
+      id: pm_1_0
+    pm_2_5:
+      name: PM2.5
+      id: pm_2_5
+    pm_4_0:                      # reported, not drawn
+      name: PM4.0
+      id: pm_4_0
+    pm_10_0:
+      name: PM10
+      id: pm_10_0
+    temperature:
+      name: Temperature
+      id: temperature
+    humidity:
+      name: Humidity
+      id: humidity
+    voc_index:
+      name: VOC Index
+      id: voc_index
+    nox_index:
+      name: NOx Index
+      id: nox_index
+
+  - platform: wifi_signal
+    name: WiFi Signal
+    update_interval: 60s
+    entity_category: diagnostic
+
+# The page: the CYD air dashboard (components/cyd_dashboard).
+cyd_dashboard:
+  id: dashboard
+  display_id: lcd
+  time_id: ha_time           # the Timezone select sets its zone
+  backlight_id: backlight    # switched on after the first page
+  # A missing or failing SEN65 shows SENSOR MISSING / SENSOR ERROR in red
+  # in the header, and its cells turn to amber "--".
+  sen6x_id: sen65
+  title: INDOOR AIR          # up to 16 characters
+  temperature_unit: C        # C or F
+  sensors:
+    pm_2_5: pm_2_5
+    pm_10_0: pm_10_0
+    pm_1_0: pm_1_0
+    voc_index: voc_index
+    nox_index: nox_index
+    temperature: temperature
+    humidity: humidity
+    # co2: my_co2_sensor     # optional; the SEN65 has no CO2 channel
+  # Defaults from the spec, shown so they can be tuned. Bands are project
+  # event levels, not official AQI breakpoints or health limits.
+  timing:
+    persistence: 3min        # a colour change must hold this long
+    stale_after: 180s        # no reading for this long: amber "--"
+    startup_wait: 180s       # a silent SEN65 becomes SENSOR MISSING after this
+    test_page: 60s           # how long Test Mixed / Test High stay up
+  bands:
+    pm_2_5: {enter_yellow: 15, enter_red: 35, leave_yellow: 12, leave_red: 30}
+    voc: {enter_yellow: 150, enter_red: 400, leave_yellow: 130, leave_red: 350}
+    nox: {enter_yellow: 20, enter_red: 300, leave_yellow: 15, leave_red: 250}
+    co2: {enabled: false, enter_yellow: 1000, enter_red: 1500, leave_yellow: 900, leave_red: 1300}
+
+button:
+  - platform: template
+    name: Redraw
+    icon: mdi:refresh
+    on_press:
+      - lambda: id(dashboard).request_redraw();
+  # Test pages: the live readings in fixed cell colours, to check every state
+  # colour on the panel, for timing.test_page; then the real colours return.
+  # Cells showing "--" keep their state.
+  - platform: template
+    name: Test Mixed
+    icon: mdi:palette
+    entity_category: diagnostic
+    on_press:
+      - lambda: id(dashboard).show_test_pattern(cyd_dashboard::TestPattern::MIXED);
+  - platform: template
+    name: Test High
+    icon: mdi:palette
+    entity_category: diagnostic
+    on_press:
+      - lambda: id(dashboard).show_test_pattern(cyd_dashboard::TestPattern::HIGH);
+
+# BOOT button (GPIO0, pulled up by R2, low when pressed). A strapping pin, but
+# only read after boot.
+binary_sensor:
+  - platform: gpio
+    id: boot_button
+    name: Boot Button
+    entity_category: diagnostic
+    pin:
+      number: GPIO0
+      inverted: true
+      ignore_strapping_warning: true
+    on_click:
+      # Short press: 100% -> 50% -> 20% -> 100% (turns the backlight on if off).
+      - min_length: 50ms
+        max_length: 1s
+        then:
+          - lambda: |-
+              auto values = id(backlight)->remote_values;
+              float b = values.get_brightness();
+              bool on = values.is_on();
+              float next = !on ? 1.0f : (b > 0.75f ? 0.5f : (b > 0.35f ? 0.2f : 1.0f));
+              auto call = id(backlight)->turn_on();
+              call.set_brightness(next);
+              call.perform();
+      # Hold: Test Mixed.
+      - min_length: 2s
+        max_length: 10s
+        then:
+          - lambda: id(dashboard).show_test_pattern(cyd_dashboard::TestPattern::MIXED);
+
+# Timezone, changeable on the web page and in Home Assistant. Each option is
+# turned into rules at compile time (the device cannot parse timezones), so
+# the list is fixed here; add any IANA name or POSIX TZ string to it.
+select:
+  - platform: timezone_select
+    name: Timezone
+    time_id: ha_time
+    initial_option: ${timezone}
+    timezones:
+      - ${timezone}
+      - UTC
+      - America/New_York
+      - America/Chicago
+      - America/Denver
+      - America/Phoenix
+      - America/Los_Angeles
+      - America/Anchorage
+      - Pacific/Honolulu
+      - America/Toronto
+      - America/Vancouver
+      - Europe/London
+      - Europe/Paris
+      - Europe/Berlin
+      - Asia/Tokyo
+      - Asia/Seoul
+      - Asia/Shanghai
+      - Asia/Kolkata
+      - Australia/Sydney

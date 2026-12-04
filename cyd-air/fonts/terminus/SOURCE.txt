@@ -1,0 +1,14 @@
+Terminus Font 4.49.1
+Upstream: https://terminus-font.sourceforge.net/
+Archive: https://sourceforge.net/projects/terminus-font/files/terminus-font-4.49/terminus-font-4.49.1.tar.gz/download
+Archive SHA-256: d961c1b781627bf417f9b340693d64fc219e0113ad3a3af1a3424c7aa373ef79
+License: OFL.TXT (unmodified upstream license)
+
+Unmodified upstream BDF inputs:
+ter-u14n.bdf: native 8x14 normal; cell labels, "ppm" / "idx" units
+ter-u16b.bdf: native 8x16 bold; header, value tenths, degree and % units
+ter-u28b.bdf: native 14x28 bold; values
+ter-u12n.bdf: native 6x12 normal; source for the single PM-unit sprite only
+
+tools/build_display_fonts.py copies the glyphs 1:1 into
+components/cyd_dashboard/dashboard_assets.cpp; nothing is scaled.

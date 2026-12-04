@@ -159,7 +159,9 @@ display:
     buffer_size: 100%           # one writer call per frame; needs PSRAM
     invert_colors: true
     # Orientation and offset: one of the step-1 variants below.
+    auto_clear_enabled: false
     update_interval: never      # cyd_dashboard calls update()
+    lambda: id(dashboard).draw(it);
 
 binary_sensor:
   - platform: gpio
@@ -192,8 +194,12 @@ RGB vs BGR) and black/white (inversion).
 
 - Sensor callbacks feed the Model; a 1 s tick builds the latest snapshot.
 - The redraw policy (4.2) decides; on yes, the tick calls
-  `display->update()` and the writer draws the snapshot through
-  `draw_pixel_at`.
+  `display->update()`, whose lambda (`id(dashboard).draw(it);`) draws the
+  snapshot through `draw_pixel_at`.
+- Implementation note: the display has that one-line lambda rather than none.
+  In ESPHome 2026.11, `mipi_spi` without a lambda or pages drops its frame
+  buffer and shows its test card, and the test card takes precedence over any
+  writer a component sets, so a lambda is the only supported way in.
 - The first frame is drawn at boot without waiting (placeholder `--` cells,
   stamp "NO SAMPLE YET").
 - Backlight rule: it stays off unless something has been drawn on the
@@ -252,8 +258,8 @@ Keeps `title`, `temperature_unit`, `sensors`, `bands` and
 Final validation of `display_id` (`cv.use_id(display.Display)`; the
 `mipi_spi` class is a template, so the check reads the display's config):
 
-- `platform: mipi_spi`, no `lambda` or `pages`;
-- `update_interval: never`;
+- `platform: mipi_spi`, `lambda: id(dashboard).draw(it);`, no `pages`;
+- `update_interval: never` and `auto_clear_enabled: false`;
 - `color_depth` 16 (8-bit would ruin the palette); compare after `str()`,
   since the validated type is unchecked;
 - a full buffer: `buffer_size` absent with `psram:` present (mipi_spi then
@@ -286,7 +292,9 @@ x         2 columns x 154 px: 4 + 154 + 4 + 154 + 4 = 320
 
 Cell, left to right: 6 px state bar; label in ter-u14n (grey) at x+8; value
 right-aligned in ter-u28b, PM and temperature tenths in ter-u16b on the same
-baseline; unit right-aligned at x+146.
+baseline; unit on the value baseline, starting at x+116 in the left column
+and x+122 in the right, so decimal points (left) and last digits (right)
+line up down each column.
 
 Units: PM uses the existing "ug/m3" sprite (30 px, Terminus 6x12); CO2 "ppm"
 and VOC/NOx "idx" in ter-u14n (24 px); temperature "°C"/"°F" and humidity "%"
@@ -300,8 +308,8 @@ Worst cases (value field = unit start - 6 - label end - 4):
 | PM2.5 | | | | "99.9" | 28 + 16 = 44 |
 | CO2 | 24 | 24 | 80 | "40000" | 70 |
 | VOC / NOx | 24 | 24 | 80 | "500" | 42 |
-| TEMP (°F) | 32 | 16 | 80 | "-12.3" | 42 + 16 = 58 |
-| HUM | 24 | 8 | 96 | "100" | 42 |
+| TEMP (°F) | 32 | 16 | 66 | "-12.3" | 42 + 16 = 58 |
+| HUM | 24 | 8 | 80 | "100" | 42 |
 
 PM2.5 has 2 px to spare: `value_fits` tests pin these worst cases, and
 anything wider shows the overflow `----` as before.

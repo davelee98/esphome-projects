@@ -9,6 +9,7 @@ components it loads from GitHub and its `secrets.yaml`.
 | [fortune-button](fortune-button/) | A yes/no oracle toy: press the button, a prize wheel of LEDs spins and ticks, then it gives a verdict in light and sound |
 | [esk1-house](esk1-house/) | The whole ESK-1 kit in one device: an air-quality status board on the LED house, plus the fortune button on the same LEDs |
 | [esk1-air-epaper](esk1-air-epaper/) | SEN65 air-quality readings drawn as a dashboard on a 4.2" OpenDisplay e-paper label, pushed over BLE |
+| [cyd-air](cyd-air/) | The same SEN65 dashboard on the 1.9" colour LCD of a Guition ESP32-1732S019 board |
 
 ---
 
@@ -276,6 +277,60 @@ the base file as a
 remote package and the components as a git external component, both from
 this repo at the same `ref`. Substitutions in that file (`device_name`,
 `esl_name`, `esl_mac`, `timezone`) override the package's defaults.
+
+---
+
+## cyd air
+
+The esk1 air epaper dashboard on a Guition ESP32-1732S019: an ESP32-S3 with a
+built-in 1.9" 170x320 ST7789 IPS LCD, shown landscape at 320x170 in a dark
+theme. It reads an SEN65 every 60 s and repaints the screen only when what
+it shows changes. The values, colour bands and sensor-error rules match esk1
+air epaper; the layout, colours and redraw rules are in
+[docs/cyd-dashboard-specification.md](cyd-air/docs/cyd-dashboard-specification.md).
+
+### Hardware
+
+| Part | Connection |
+|---|---|
+| ESP32-1732S019 (ESP32-S3 N16R8) | Controller, ESP-IDF; USB-C through a CH340C |
+| ST7789 LCD | SPI: SCK GPIO12, MOSI GPIO13, CS GPIO10, DC GPIO11, RST GPIO1 |
+| Backlight | GPIO14, PWM-dimmed |
+| SEN65 | Header P1: SDA GPIO4 (P1-10), SCL GPIO5 (P1-9), 3.3 V (P1-11), GND (P1-12) |
+| BOOT button | GPIO0: short press cycles brightness, hold 2 s for a test page |
+
+Fit 4.7 kΩ pull-ups from SDA and SCL to 3.3 V: the board has none on those
+pins, and the ESP32-S3's internal ones are too weak for a cabled sensor.
+
+### Layout
+
+```
+cyd-air/
+├── cyd-air.base.yaml             # the whole device, except where components come from
+├── cyd-air.yaml                  # entry point for this repo: base + ./components
+├── cyd-air.panel-test.yaml       # bring-up test: orientation, offset, colours, I2C
+├── examples/device-builder.yaml  # entry point for Device Builder: base + components from GitHub
+├── components/
+│   ├── cyd_dashboard/            # the page and when to repaint it
+│   └── timezone_select/          # runtime timezone choice
+└── tools/run_host_tests.py       # host tests and the example renders
+```
+
+### Build
+
+Bring a new board up with `cyd-air.panel-test.yaml` first. It needs no Wi-Fi
+and shows whether the rotation, offset and colours are right; the file says
+what to look for. Then, from `cyd-air/`:
+
+```sh
+esphome run cyd-air.yaml
+```
+
+Put a `secrets.yaml` beside the YAML with `wifi_ssid`, `wifi_password`,
+`cyd_air_ap_password` and `cyd_air_api_key`. The first flash is over USB-C;
+logs come over the same cable. With Device Builder, use
+[examples/device-builder.yaml](cyd-air/examples/device-builder.yaml) as for
+esk1 air epaper. Both need ESPHome 2026.11 or later.
 
 ---
 

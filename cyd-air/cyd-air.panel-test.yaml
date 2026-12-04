@@ -1,0 +1,121 @@
+# cyd air bring-up test (implementation plan, step 1). No Wi-Fi, no
+# dashboard: flash over USB and watch the screen and the log.
+#
+#   uvx esphome@2026.11.0 run cyd-air.panel-test.yaml
+#
+# What to check:
+#   - A 1 px white border on all four edges, none cut off. A missing or
+#     doubled edge means the 35 px offset is on the wrong axis: try the
+#     commented variant B below.
+#   - The white arrow points up and the R / G / B squares read left to right.
+#     If the page is upside down, use rotation 270. If red and blue swap, set
+#     color_order: rgb (the model's default is bgr).
+#   - The black square is black and the white one white. If they swap, set
+#     invert_colors: false.
+#   - The log shows "Canvas 320x170" and the I2C scan finds 0x6B (the SEN65;
+#     needs the external pull-ups).
+#   - The log shows how long one full repaint takes.
+#
+# Settled values go into cyd-air.base.yaml.
+
+esphome:
+  name: cyd-air-panel-test
+  min_version: 2026.11.0
+  on_boot:
+    priority: -100
+    then:
+      - lambda: |-
+          ESP_LOGI("panel_test", "Canvas %dx%d", id(lcd).get_width(), id(lcd).get_height());
+          uint32_t t = millis();
+          id(lcd).update();
+          ESP_LOGI("panel_test", "Full repaint took %u ms", (unsigned) (millis() - t));
+      - light.turn_on:
+          id: backlight
+          brightness: 100%
+
+esp32:
+  variant: esp32s3
+  flash_size: 16MB
+  framework:
+    type: esp-idf
+
+psram:
+  mode: octal
+  speed: 80MHz
+
+logger:
+  hardware_uart: UART0
+
+spi:
+  clk_pin: GPIO12
+  mosi_pin: GPIO13
+
+i2c:
+  - id: i2c_bus
+    sda: GPIO4
+    scl: GPIO5
+    frequency: 100kHz
+    scan: true
+
+output:
+  - platform: ledc
+    id: backlight_pwm
+    pin: GPIO14
+
+light:
+  - platform: monochromatic
+    id: backlight
+    output: backlight_pwm
+    restore_mode: ALWAYS_OFF
+
+display:
+  - platform: mipi_spi
+    id: lcd
+    model: ST7789V
+    cs_pin: GPIO10
+    dc_pin: GPIO11
+    reset_pin: GPIO1
+    data_rate: 40MHz
+    color_depth: 16
+    invert_colors: true
+    # Variant A: native portrait dimensions, hardware rotation.
+    dimensions:
+      width: 170
+      height: 320
+      offset_width: 35
+      offset_height: 0
+    rotation: 90
+    # Variant B: landscape dimensions with an explicit transform instead of
+    # rotation (try the mirror flags until the arrow points up):
+    # dimensions:
+    #   width: 320
+    #   height: 170
+    #   offset_width: 0
+    #   offset_height: 35
+    # transform:
+    #   swap_xy: true
+    #   mirror_x: true
+    #   mirror_y: false
+    update_interval: never
+    lambda: |-
+      const int w = it.get_width(), h = it.get_height();
+      it.fill(Color(0, 0, 0));
+      // Border, exactly on the edges.
+      it.rectangle(0, 0, w, h, Color(255, 255, 255));
+      // Arrow pointing up, centred.
+      const int cx = w / 2;
+      it.filled_triangle(cx, 20, cx - 24, 60, cx + 24, 60, Color(255, 255, 255));
+      it.filled_rectangle(cx - 8, 60, 16, 60, Color(255, 255, 255));
+      // R, G, B left to right.
+      it.filled_rectangle(12, 20, 36, 36, Color(255, 0, 0));
+      it.filled_rectangle(52, 20, 36, 36, Color(0, 255, 0));
+      it.filled_rectangle(92, 20, 36, 36, Color(0, 0, 255));
+      // Black on grey, white on grey.
+      it.filled_rectangle(12, 80, 116, 70, Color(128, 128, 128));
+      it.filled_rectangle(24, 92, 40, 46, Color(0, 0, 0));
+      it.filled_rectangle(76, 92, 40, 46, Color(255, 255, 255));
+      // Corner marks: 8 px squares inside each corner, 2 px from the edges.
+      it.filled_rectangle(2, 2, 8, 8, Color(255, 176, 32));
+      it.filled_rectangle(w - 10, 2, 8, 8, Color(255, 176, 32));
+      it.filled_rectangle(2, h - 10, 8, 8, Color(255, 176, 32));
+      it.filled_rectangle(w - 10, h - 10, 8, 8, Color(255, 176, 32));

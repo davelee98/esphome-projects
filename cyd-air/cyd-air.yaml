@@ -1,0 +1,29 @@
+# cyd air, built from this repo:
+#
+#   uvx esphome@2026.11.0 run cyd-air.yaml
+#
+# The device itself is in cyd-air.base.yaml. This file adds the components
+# from ./components, so local edits to them are built at once, and this
+# unit's API key and fallback hotspot password. Secrets come from
+# secrets.yaml next to this file (gitignored): wifi_ssid, wifi_password,
+# cyd_air_ap_password and cyd_air_api_key.
+#
+# To build in ESPHome Device Builder instead, see examples/device-builder.yaml.
+# To bring up a new board, start with cyd-air.panel-test.yaml.
+
+packages:
+  device: !include cyd-air.base.yaml
+
+external_components:
+  - source:
+      type: local
+      path: components
+    components: [cyd_dashboard, timezone_select]
+
+api:
+  encryption:
+    key: !secret cyd_air_api_key
+
+wifi:
+  ap:
+    password: !secret cyd_air_ap_password

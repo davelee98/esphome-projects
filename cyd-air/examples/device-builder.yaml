@@ -1,0 +1,60 @@
+# cyd air for ESPHome Device Builder (Home Assistant add-on or the standalone
+# dashboard), with nothing copied from this repo.
+#
+# 1. In Device Builder: New Device, name it, choose ESP32-S3, skip the first
+#    install, then Edit. Copy two values from the generated file: the api
+#    encryption key and the wifi ap password. Replace the whole file with
+#    this one and paste those two values into the api: and wifi: blocks at
+#    the bottom. Set device_name below to the name you gave the device.
+# 2. Device Builder's Secrets (top-right menu) need wifi_ssid and
+#    wifi_password; the wizard normally adds them already.
+# 3. Install. Device Builder must run ESPHome 2026.11.0 or newer. The first
+#    install goes over USB (the board's USB-C is a CH340C serial port).
+#
+# The device config (cyd-air.base.yaml) and the components are fetched from
+# GitHub at the same ref. Keep the two refs equal. Pin a tag for a device you
+# rely on; while iterating, use a branch with refresh: 0s so each build
+# fetches the latest push. Only pushed commits are seen.
+#
+# A private repo needs username: <github user> and password: <token with
+# read access to contents> under both the package and the source.
+
+substitutions:
+  # Anything here overrides the package's default of the same name.
+  device_name: cyd-air
+  friendly_name: cyd air
+  timezone: "America/New_York"
+  display_rotation: "90"         # "270" turns the page the other way up
+
+packages:
+  cyd_air:
+    url: https://github.com/davelee98/esphome-projects
+    ref: main
+    files: [cyd-air/cyd-air.base.yaml]
+    refresh: 1d
+
+external_components:
+  - source:
+      type: git
+      url: https://github.com/davelee98/esphome-projects
+      ref: main
+      path: cyd-air/components
+    components: [cyd_dashboard, timezone_select]
+    refresh: 1d
+
+# The two settings that belong to this device and not to the package. Paste
+# the values the wizard generated (or make your own: the key is 32 random
+# bytes in base64, e.g. openssl rand -base64 32; the hotspot password is at
+# least 8 characters). Home Assistant asks for this key when it adds the
+# device.
+api:
+  encryption:
+    key: "PASTE-THE-GENERATED-KEY-HERE"
+
+wifi:
+  ap:
+    password: "PASTE-THE-GENERATED-PASSWORD"
+
+# Any other key added here merges into the package and wins over it, e.g.:
+# logger:
+#   level: VERBOSE
