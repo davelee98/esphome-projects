@@ -168,13 +168,14 @@ spi:
   clk_pin: GPIO12
   mosi_pin: GPIO13
 
-# 100 kHz with external 4.7 kOhm pull-ups (see the header). The S3's own
-# pull-ups (about 45 kOhm) are too weak for a cabled sensor.
+# 10 kHz so the bus also works on the S3's own weak pull-ups (about
+# 45 kOhm) while bringing up a board. Fit 4.7 kOhm external pull-ups (see
+# the header) for a device you leave running; it then runs at 100 kHz too.
 i2c:
   - id: i2c_bus
     sda: GPIO6
     scl: GPIO7
-    frequency: 100kHz
+    frequency: 10kHz
 
 output:
   - platform: ledc
