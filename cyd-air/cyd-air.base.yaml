@@ -171,14 +171,14 @@ spi:
   clk_pin: GPIO12
   mosi_pin: GPIO13
 
-# 100 kHz with external 4.7 kOhm pull-ups (see the header). The S3's own
-# pull-ups (about 45 kOhm) are too weak for a cabled sensor at this speed;
-# without the external ones, drop to 10 kHz while bringing up a board.
+# 10 kHz: the bus runs on the S3's own weak pull-ups (about 45 kOhm), and
+# at 100 kHz the SEN65 is not found. With 4.7 kOhm external pull-ups fitted
+# (see the header), 100 kHz works.
 i2c:
   - id: i2c_bus
     sda: GPIO4
     scl: GPIO5
-    frequency: 100kHz
+    frequency: 10kHz
 
 output:
   - platform: ledc
