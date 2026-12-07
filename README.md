@@ -301,11 +301,17 @@ follow esk1 air epaper; the layout and colours are in
 | ESP32-1732S019 (ESP32-S3 N16R8) | Controller, ESP-IDF; USB-C through a CH340C |
 | ST7789 LCD | SPI: SCK GPIO12, MOSI GPIO13, CS GPIO10, DC GPIO11, RST GPIO1 |
 | Backlight | GPIO14, PWM-dimmed |
-| SEN65 | Header P1: SDA GPIO6 (P1-8), SCL GPIO7 (P1-7), 3.3 V (P1-11), GND (P1-12) |
+| SEN65 | Header P1: SDA GPIO4 (P1-10), SCL GPIO5 (P1-9), 3.3 V (P1-11), GND (P1-12) |
 | BOOT button | GPIO0: short press cycles brightness, hold 2 s for a test page |
 
 Fit 4.7 kΩ pull-ups from SDA and SCL to 3.3 V: the board has none on those
 pins, and the ESP32-S3's internal ones are too weak for a cabled sensor.
+
+Power the sensor itself from P1-11. Some SEN65 breakouts feed the sensor
+from a switched 3V3 input that isn't on their GPIO header; powering only
+the header leaves the sensor off, and the I2C scan finds nothing even
+though SDA and SCL sit at 3.3 V. Wire P1-11 to that input, or to the
+sensor's VDD directly.
 
 ### Layout
 

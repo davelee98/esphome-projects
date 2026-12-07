@@ -8,9 +8,6 @@ ESPHome's built-in display driver instead of a BLE e-paper label.
 Decisions: landscape 320x170, dark theme, an independent copy of the
 dashboard code (no shared directory with esk1-air-epaper).
 
-**Update:** the SEN65 moved to I2C SDA GPIO6 (P1-8), SCL GPIO7 (P1-7);
-the pin tables below still show GPIO4/5.
-
 **Update, after the first implementation:** the custom `cyd_dashboard`
 component described below (model, renderer, redraw policy, generated fonts,
 host tests) was built, then replaced with ESPHome's own components: BDF fonts
@@ -98,6 +95,13 @@ goes through the GPIO matrix: 40 MHz is the practical ceiling.
 | pin 2 GND | P1-12, GND |
 | pin 3 SDA | P1-10, GPIO4 |
 | pin 4 SCL | P1-9, GPIO5 |
+
+**Breakout power.** Some SEN65 breakout boards feed the sensor from a
+switched 3V3 input that is not brought out on their GPIO header. Wiring only
+the header's 3.3 V leaves the sensor unpowered: SDA and SCL still idle at
+3.3 V (the S3's pull-ups hold them), yet the scan finds nothing, at any bus
+speed or with SDA/SCL swapped. Feed P1-11 to the breakout's switched-3V3
+input, or straight to the sensor's VDD.
 
 The board has no pull-ups on GPIO4/5 (R6 serves only the unfitted touch
 connector). The S3's internal pull-ups (about 45 kΩ) are too weak for a
