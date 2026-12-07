@@ -11,20 +11,22 @@
 # 3. Install. Device Builder must run ESPHome 2026.11.0 or newer. The first
 #    install goes over USB (the board's USB-C is a CH340C serial port).
 #
-# The device config (cyd-air.base.yaml), the timezone_select component and
-# the Terminus fonts are fetched from GitHub at the same ref. Keep the three
-# refs equal (two below, one in font_dir). Pin a tag for a device you rely
+# The device config (cyd-air.base.yaml) and the Terminus fonts are fetched
+# from GitHub at the same ref. Keep the two refs equal (one below, one in
+# font_dir). Pin a tag for a device you rely
 # on; while iterating, use a branch with refresh: 0s so each build fetches
 # the latest push. Only pushed commits are seen.
 #
 # A private repo needs username: <github user> and password: <token with
-# read access to contents> under both the package and the source.
+# read access to contents> under the package, and the fonts need a public
+# URL.
 
 substitutions:
   # Anything here overrides the package's default of the same name.
   device_name: cyd-air
   friendly_name: cyd air
-  timezone: "America/New_York"
+  utc_offset: "-5"               # fallback until Home Assistant syncs its
+  daylight_saving: "US / Canada" # own timezone; changeable on the web page
   display_rotation: "90"         # "270" turns the page the other way up
   title: "INDOOR AIR"            # ASCII, up to 16 characters
   fahrenheit: "false"
@@ -36,15 +38,6 @@ packages:
     url: https://github.com/davelee98/esphome-projects
     ref: main
     files: [cyd-air/cyd-air.base.yaml]
-    refresh: 1d
-
-external_components:
-  - source:
-      type: git
-      url: https://github.com/davelee98/esphome-projects
-      ref: main
-      path: cyd-air/components
-    components: [timezone_select]
     refresh: 1d
 
 # The two settings that belong to this device and not to the package. Paste

@@ -12,14 +12,15 @@
 # The page (docs/cyd-dashboard-specification.md) is built from ESPHome's own
 # components: Terminus bitmap fonts (font:), the palette (color:), a timeout
 # filter for stale readings, analog_threshold binary sensors for the colour
-# bands, and one display lambda that draws the page every second. An LCD can
-# repaint at any time, so there is no refresh scheduling.
+# bands, and one display lambda. The page is redrawn when something on it
+# changes (at most once a second) and every 30 s regardless; in between the
+# CPU idles at a lower clock (power_management).
 #
-# This is the whole device except where its external component and fonts
-# come from, so the same file serves two entry points:
-#   cyd-air.yaml                  - this repo: ./components, ./fonts
-#   examples/device-builder.yaml  - ESPHome Device Builder: this file, the
-#                                   component and the fonts from GitHub
+# This is the whole device except where its fonts come from, so the same
+# file serves two entry points:
+#   cyd-air.yaml                  - this repo: ./fonts
+#   examples/device-builder.yaml  - ESPHome Device Builder: this file and
+#                                   the fonts from GitHub
 # Every substitution below is a default the entry point can override.
 # !secret values come from the entry point's secrets.yaml.
 #
@@ -31,17 +32,21 @@ substitutions:
   # Device identity. Change both to run a second unit from the same package.
   device_name: cyd-air
   friendly_name: cyd air
-  # Default timezone: an IANA name (America/New_York) or a POSIX TZ string.
-  # It can be changed at run time from the web page or Home Assistant
-  # ("Timezone"), and that choice is kept across reboots.
-  timezone: "America/New_York"
+  # Fallback timezone, used until Home Assistant sends its own (and with no
+  # Home Assistant at all): the first-boot values of the UTC Offset and
+  # Daylight Saving entities (see "Fallback timezone" below), which the web
+  # page can change. utc_offset is standard time in hours, east positive;
+  # daylight_saving is one of the Daylight Saving options.
+  utc_offset: "-5"
+  daylight_saving: "US / Canada"
   # The page's orientation: 90 or 270 (USB connector on the right or left).
   # The landscape page can't use 0 or 180.
   display_rotation: "90"
   # Header title: ASCII, at most 16 characters (longer ones are cut to 13
   # and "..."). No double quotes or backslashes.
   title: "INDOOR AIR"
-  # "true" shows the temperature in degrees F.
+  # "true" shows the temperature in degrees F. Lower case true or false
+  # only: it is pasted into the page's C++.
   fahrenheit: "false"
   # Where the Terminus BDF fonts are: a path relative to the entry point's
   # YAML, or a URL (examples/device-builder.yaml points at GitHub).
@@ -69,6 +74,18 @@ esp32:
   flash_size: 16MB
   framework:
     type: esp-idf
+
+# Between redraws there is almost nothing to do, so the CPU clock drops to
+# 80 MHz whenever it is idle and rises to 240 MHz under load (ESP-IDF dynamic
+# frequency scaling; idle time is spent waiting for an interrupt). Not lower:
+# below 80 MHz the APB clock drops too, which changes the backlight PWM, SPI
+# and I2C timing. No automatic light sleep: the backlight PWM runs from the
+# APB clock, which light sleep stops, so the backlight would freeze or go
+# dark. Wi-Fi uses its own modem sleep (power_save_mode: light, the default).
+power_management:
+  - platform: esp32_power_management
+    max_frequency: 240MHz
+    min_frequency: 80MHz
 
 # 8 MB octal PSRAM (GPIO35-37, free on this board): holds the display's
 # 109 KB frame buffer.
@@ -100,18 +117,47 @@ web_server:
 
 # Clock for the page's sample stamp. Two sources set the same system clock;
 # the most recent sync wins:
-#   ha_time   - Home Assistant, over the API, on connect and every 15 min
+#   ha_time   - Home Assistant, over the API, on connect and every 15 min.
+#               It has no timezone of its own, so each sync also applies Home
+#               Assistant's timezone to the whole device (Settings > System >
+#               General; Home Assistant 2026.3 or newer).
 #   sntp_time - internet NTP over Wi-Fi, a backup for when Home Assistant is
-#               down; first sync shortly after Wi-Fi connects, then every 15 min
-# A timezone here also stops Home Assistant from replacing it with its own on
-# each sync. The Timezone select below can change it at run time.
+#               down; first sync shortly after Wi-Fi connects, then every 15 min.
+# Until Home Assistant has sent its timezone, the fallback timezone from the
+# web page applies (apply_timezone, below). Once it has, Home Assistant's
+# timezone stays until the next reboot, even if Home Assistant goes away.
+#
+# Because ha_time has no timezone of its own, the build also needs the build
+# computer's timezone to be detectable (ESPHome stops with "Could not
+# automatically determine timezone" otherwise; setting TZ fixes that). The
+# device never uses it: the fallback replaces it during start-up.
 time:
   - platform: homeassistant
     id: ha_time
-    timezone: ${timezone}
+    # Home Assistant 2026.3 and newer send their timezone with the time, and
+    # it is applied just after this trigger; older versions (and other API
+    # clients) send none. So look a moment later: only a timezone that
+    # differs from the fallback last applied means Home Assistant has taken
+    # over and the fallback must stop.
+    on_time_sync:
+      - delay: 0s
+      - lambda: |-
+          if (id(ha_timezone))
+            return;
+          const auto &a = time::get_global_tz();
+          const auto &b = id(fallback_tz);
+          auto same_rule = [](const time::DSTRule &x, const time::DSTRule &y) {
+            return x.type == y.type && x.month == y.month && x.week == y.week &&
+                   x.day_of_week == y.day_of_week && x.day == y.day && x.time_seconds == y.time_seconds;
+          };
+          if (a.std_offset_seconds == b.std_offset_seconds && a.dst_offset_seconds == b.dst_offset_seconds &&
+              same_rule(a.dst_start, b.dst_start) && same_rule(a.dst_end, b.dst_end))
+            return;  // no timezone from Home Assistant (or the same one)
+          id(ha_timezone) = true;
+          ESP_LOGI("cyd_air", "Using Home Assistant's timezone; the fallback is set aside until reboot");
+          id(redraw).execute();  // the header time may change
   - platform: sntp
     id: sntp_time
-    timezone: ${timezone}
     update_interval: 15min
     servers:                     # at most 3; a router's IP also works
       - 0.pool.ntp.org
@@ -152,7 +198,7 @@ font:
     file: ${font_dir}/ter-u14n.bdf
     size: 14
     bpp: 1
-    glyphs: " .0123456789CHMNOPTUVdmpx"
+    glyphs: " .0123456789CEHMNOPTUVdimpx"
   - id: font_small               # header, value tenths, degree and % units
     file: ${font_dir}/ter-u16b.bdf
     size: 16
@@ -194,10 +240,93 @@ globals:
   # clock was not set yet).
   - {id: sample_seen, type: bool, initial_value: "false"}
   - {id: sample_epoch, type: time_t, initial_value: "0"}
+  # Home Assistant has sent its timezone, so the fallback is not used.
+  - {id: ha_timezone, type: bool, initial_value: "false"}
+  # The fallback timezone as last applied, to tell Home Assistant's apart.
+  - {id: fallback_tz, type: time::ParsedTimezone}
+  # Redraw rate limit: when the page was last drawn, and whether a redraw is
+  # already scheduled (script redraw).
+  - {id: last_redraw_ms, type: uint32_t, initial_value: "0"}
+  - {id: redraw_pending, type: bool, initial_value: "false"}
   # Test page on screen: 0 none, 1 mixed, 2 high.
   - {id: test_pattern, type: int, initial_value: "0"}
 
 script:
+  # Redraw the page because something on it changed: soon (50 ms, so a whole
+  # batch of SEN65 readings lands in one page), but never sooner than 1 s
+  # after the last page. Requests while one is pending share it.
+  - id: redraw
+    then:
+      - lambda: |-
+          if (id(redraw_pending))
+            return;
+          id(redraw_pending) = true;
+          const uint32_t since = millis() - id(last_redraw_ms);
+          const uint32_t wait = std::max<uint32_t>(50, since >= 1000 ? 0 : 1000 - since);
+          App.scheduler.set_timeout(id(lcd), "redraw", wait, []() {
+            id(redraw_pending) = false;
+            id(lcd).update();
+          });
+  # The fallback timezone (UTC Offset and Daylight Saving, below), as the
+  # rules every clock on the device uses. ESPHome can't parse a timezone
+  # string on the device, so the rules are built here from an offset and a
+  # daylight-saving choice. Does nothing once Home Assistant has synced.
+  - id: apply_timezone
+    then:
+      - lambda: |-
+          if (id(ha_timezone))
+            return;  // Home Assistant's timezone is in use
+          if (!id(tz_offset).has_state() || !id(tz_dst).has_state())
+            return;  // both are restored during start-up; wait for the second
+          const float hours = id(tz_offset).state;  // UTC offset, east positive
+          const int32_t std_s = -(int32_t) lroundf(hours * 3600.0f);  // POSIX: positive = west
+          auto rule = [](uint8_t month, uint8_t week, int32_t at) {
+            time::DSTRule r{};
+            r.type = time::DSTRuleType::MONTH_WEEK_DAY;
+            r.month = month;
+            r.week = week;  // 5 = last
+            r.day_of_week = 0;  // Sunday
+            r.time_seconds = at;  // local time of the change
+            return r;
+          };
+          time::ParsedTimezone tz{};
+          tz.std_offset_seconds = std_s;
+          tz.dst_offset_seconds = std_s - 3600;
+          switch (id(tz_dst).active_index().value_or(0)) {
+            case 1:  // US / Canada: 2nd Sunday of March to 1st Sunday of November, 02:00
+              tz.dst_start = rule(3, 2, 7200);
+              tz.dst_end = rule(11, 1, 7200);
+              break;
+            case 2:  // Europe: last Sunday of March to last Sunday of October, 01:00 UTC
+              tz.dst_start = rule(3, 5, 3600 - std_s);
+              tz.dst_end = rule(10, 5, 7200 - std_s);
+              break;
+            case 3:  // Australia (south-east): 1st Sunday of October to 1st Sunday of April
+              tz.dst_start = rule(10, 1, 7200);
+              tz.dst_end = rule(4, 1, 10800);
+              break;
+            default:  // no daylight saving
+              tz.dst_offset_seconds = std_s;
+              break;
+          }
+          time::set_global_tz(tz);
+          id(fallback_tz) = tz;
+          id(redraw).execute();  // the header time may change
+          ESP_LOGI("cyd_air", "Fallback timezone: UTC%+.2f h, daylight saving: %s", hours,
+                   id(tz_dst).current_option().c_str());
+  # The header stamp: when the newest SEN65 batch arrived (any drawn
+  # channel; the timeout filter's NaN is not a sample).
+  - id: note_sample
+    parameters:
+      value: float
+    then:
+      - lambda: |-
+          if (std::isnan(value))
+            return;
+          id(sample_seen) = true;
+          auto now = id(ha_time).now();
+          id(sample_epoch) = now.is_valid() ? now.timestamp : 0;
+      - script.execute: redraw   # new reading, or one gone stale (NaN)
   # A test page stays up for 60 s; a new press restarts the time.
   - id: test_page
     mode: restart
@@ -205,12 +334,15 @@ script:
       pattern: int
     then:
       - lambda: id(test_pattern) = pattern;
+      - script.execute: redraw
       - delay: 60s
       - lambda: id(test_pattern) = 0;
+      - script.execute: redraw
 
 # The LCD. Landscape by hardware rotation: the dimensions are the panel's
 # native portrait 170x320, with its 35 px offset on the 170 px axis.
-# The page is redrawn every second; every pixel is painted, so no auto clear.
+# The page is redrawn by script redraw (on change, at most once a second) and
+# by the 30 s interval below; every pixel is painted, so no auto clear.
 display:
   - platform: mipi_spi
     id: lcd
@@ -228,9 +360,10 @@ display:
       offset_height: 0
     rotation: ${display_rotation}
     auto_clear_enabled: false
-    update_interval: 1s
+    update_interval: never
     lambda: |-
       // The page: docs/cyd-dashboard-specification.md sections 4-6.
+      id(last_redraw_ms) = millis();
       if (it.get_width() != 320 || it.get_height() != 170) {
         static bool warned = false;
         if (!warned)
@@ -388,17 +521,12 @@ sensor:
       name: PM1.0
       id: pm_1_0
       filters: [timeout: 180s]
+      on_value: {script.execute: {id: note_sample, value: !lambda return x;}}
     pm_2_5:
       name: PM2.5
       id: pm_2_5
       filters: [timeout: 180s]
-      on_value:
-        - lambda: |-
-            if (std::isnan(x))
-              return;
-            id(sample_seen) = true;
-            auto now = id(ha_time).now();
-            id(sample_epoch) = now.is_valid() ? now.timestamp : 0;
+      on_value: {script.execute: {id: note_sample, value: !lambda return x;}}
     pm_4_0:                      # reported, not drawn
       name: PM4.0
       id: pm_4_0
@@ -406,22 +534,27 @@ sensor:
       name: PM10
       id: pm_10_0
       filters: [timeout: 180s]
+      on_value: {script.execute: {id: note_sample, value: !lambda return x;}}
     temperature:
       name: Temperature
       id: temperature
       filters: [timeout: 180s]
+      on_value: {script.execute: {id: note_sample, value: !lambda return x;}}
     humidity:
       name: Humidity
       id: humidity
       filters: [timeout: 180s]
+      on_value: {script.execute: {id: note_sample, value: !lambda return x;}}
     voc_index:
       name: VOC Index
       id: voc_index
       filters: [timeout: 180s]
+      on_value: {script.execute: {id: note_sample, value: !lambda return x;}}
     nox_index:
       name: NOx Index
       id: nox_index
       filters: [timeout: 180s]
+      on_value: {script.execute: {id: note_sample, value: !lambda return x;}}
 
   - platform: wifi_signal
     name: WiFi Signal
@@ -449,8 +582,17 @@ binary_sensor:
       number: GPIO0
       inverted: true
       ignore_strapping_warning: true
+    # Hold 2 s: Test Mixed, as soon as the 2 s are up.
+    on_press:
+      - delay: 2s
+      - if:
+          condition:
+            binary_sensor.is_on: boot_button
+          then:
+            - script.execute: {id: test_page, pattern: 1}
     on_click:
-      # Short press: 100% -> 50% -> 20% -> 100% (turns the backlight on if off).
+      # Short press: 100% -> 50% -> 20% -> 100% (turns the backlight on if
+      # off; any other level, e.g. set from Home Assistant, steps down).
       - min_length: 50ms
         max_length: 1s
         then:
@@ -461,11 +603,6 @@ binary_sensor:
               auto call = id(backlight)->turn_on();
               call.set_brightness(next);
               call.perform();
-      # Hold: Test Mixed.
-      - min_length: 2s
-        max_length: 10s
-        then:
-          - script.execute: {id: test_page, pattern: 1}
 
 # Test pages: the live readings in fixed cell colours, to check every state
 # colour on the panel, for 60 s. Cells showing "--" keep their state.
@@ -483,31 +620,47 @@ button:
     on_press:
       - script.execute: {id: test_page, pattern: 2}
 
-# Timezone, changeable on the web page and in Home Assistant. Each option is
-# turned into rules at compile time (the device cannot parse timezones), so
-# the list is fixed here; add any IANA name or POSIX TZ string to it.
+# Fallback timezone, on the web page (and in Home Assistant), for when
+# Home Assistant is unavailable: applied at boot and on every change until
+# Home Assistant first syncs, after which Home Assistant's own timezone is
+# used. Both are kept across reboots, and work with no Home Assistant at all.
 select:
-  - platform: timezone_select
-    name: Timezone
-    time_id: ha_time
-    initial_option: ${timezone}
-    timezones:
-      - ${timezone}
-      - UTC
-      - America/New_York
-      - America/Chicago
-      - America/Denver
-      - America/Phoenix
-      - America/Los_Angeles
-      - America/Anchorage
-      - Pacific/Honolulu
-      - America/Toronto
-      - America/Vancouver
-      - Europe/London
-      - Europe/Paris
-      - Europe/Berlin
-      - Asia/Tokyo
-      - Asia/Seoul
-      - Asia/Shanghai
-      - Asia/Kolkata
-      - Australia/Sydney
+  - platform: template
+    id: tz_dst
+    name: Daylight Saving
+    icon: mdi:sun-clock
+    entity_category: config
+    # Saved by position: add new options at the end, and extend the switch
+    # in apply_timezone to match.
+    options: ["None", "US / Canada", "Europe", "Australia (south-east)"]
+    initial_option: ${daylight_saving}
+    optimistic: true
+    restore_value: true
+    # on_value also runs when the saved choice is restored at boot.
+    on_value:
+      - script.execute: apply_timezone
+
+number:
+  - platform: template
+    id: tz_offset
+    name: UTC Offset
+    icon: mdi:earth
+    entity_category: config
+    unit_of_measurement: h
+    mode: box
+    min_value: -12
+    max_value: 14
+    step: 0.25
+    initial_value: ${utc_offset}  # standard time, without daylight saving
+    optimistic: true
+    restore_value: true
+    on_value:
+      - script.execute: apply_timezone
+
+# Backup redraw for changes no event reports: the start-up wait running out
+# (SENSOR MISSING), sen6x failing or recovering. Through script redraw, so it
+# also keeps to at most one page a second.
+interval:
+  - interval: 30s
+    then:
+      - script.execute: redraw

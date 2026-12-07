@@ -13,7 +13,10 @@ component described below (model, renderer, redraw policy, generated fonts,
 host tests) was built, then replaced with ESPHome's own components: BDF fonts
 through `font:`, `color:`, `timeout` filters, `analog_threshold` bands and a
 display lambda redrawn every second. An LCD can repaint at any time, so the
-refresh scheduling and persistence the e-paper needed are gone. The current
+refresh scheduling and persistence the e-paper needed are gone. The
+`timezone_select` component was removed too: the device uses Home
+Assistant's timezone, with a UTC offset and daylight-saving fallback set on
+its web page. The current
 design is `docs/cyd-dashboard-specification.md`; the hardware sections here
 still apply. The component version is in git history.
 

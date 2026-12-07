@@ -2,9 +2,8 @@
 #
 #   uvx esphome@2026.11.0 run cyd-air.yaml
 #
-# The device itself is in cyd-air.base.yaml. This file adds the
-# timezone_select component from ./components (the fonts come from ./fonts,
-# the base file's default), and this unit's API key and fallback hotspot
+# The device itself is in cyd-air.base.yaml (the fonts come from ./fonts,
+# its default). This file adds this unit's API key and fallback hotspot
 # password. Secrets come from secrets.yaml next to this file (gitignored):
 # wifi_ssid, wifi_password, cyd_air_ap_password and cyd_air_api_key.
 #
@@ -13,12 +12,6 @@
 
 packages:
   device: !include cyd-air.base.yaml
-
-external_components:
-  - source:
-      type: local
-      path: components
-    components: [timezone_select]
 
 api:
   encryption:

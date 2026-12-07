@@ -1,9 +1,13 @@
 # CYD air dashboard specification
 
 The page drawn on the Guition ESP32-1732S019's 1.9" LCD: eight SEN65 readings on a 320x170 landscape screen, dark theme. The
-values, bands and sensor-error rules are the same as esk1-air-epaper's
-(`esk1-air-epaper/docs/aqi-dashboard-specification.md`); the layout, colours
-and update rules are this device's own.
+values, bands and sensor-error rules follow esk1-air-epaper's
+(`esk1-air-epaper/docs/aqi-dashboard-specification.md`), with these
+differences: no 3-minute persistence (4.3); a band keeps its state across a
+stale gap instead of restarting (4.3); a source that has reported but never
+validly is FAULT, not a placeholder (4.2); and a reading counts as fresh when
+it is not NaN, whether or not it is in range (4.4). The layout, colours and
+update rules are this device's own.
 
 The page is built from ESPHome's own components, all in `cyd-air.base.yaml`:
 Terminus bitmap fonts (`font:`), the palette (`color:`), a `timeout` filter
@@ -17,8 +21,9 @@ from the lambda's comments.
 - Readings come from the SEN65 through ESPHome's `sen6x`, every 60 s. The
   SEN65 has no CO2 channel, so the CO2 cell shows a placeholder; the lambda
   marks where to put a CO2 sensor's id to show one.
-- An LCD repaints at any time without cost or wear, so the whole page is
-  redrawn every second (section 7). Nothing is scheduled or deferred.
+- An LCD repaints at any time without cost or wear, so the page is redrawn
+  as soon as anything on it changes, at most once a second, and every 30 s
+  regardless (section 7).
 
 ## 2. Hardware
 
@@ -34,14 +39,18 @@ pull-ups, logs on UART0 through the CH340C.
 The first page is drawn at boot, without waiting for the sensor: placeholder `--` cells and the stamp `NO SAMPLE YET`. The SEN65's
 first readings arrive about two minutes later (`sen6x` ignores the first
 60 s). If none arrive within 180 s of boot, the header shows
-`SENSOR MISSING`.
+`SENSOR MISSING`; it can show sooner if `sen6x` reports a failed read first
+(4.4).
 
 ### 3.2 Header stamp
 
 The header's right side shows when the newest SEN65 batch arrived, in local
 time, upper case: `23 NOV 14:35`. It is the sample's time, not a clock, so
 it also says how old the readings are. `-- --- --:--` means the batch arrived
-before the clock was set (no Home Assistant or NTP sync yet). A sensor error
+before the clock was set (no Home Assistant or NTP sync yet). The time zone
+is Home Assistant's (Settings > System > General), applied with each time
+sync. Until Home Assistant first syncs, and with no Home Assistant at all,
+it is the fallback set on the web page (section 3.4). A sensor error
 (section 4.4) replaces the stamp, in red.
 
 ### 3.3 Backlight
@@ -62,8 +71,20 @@ once the first page is drawn.
 |---|---|
 | Test Mixed / Test High buttons | The live readings in fixed state colours (4.2) for 60 s; a new press restarts the time |
 | Backlight light | On, off and brightness, from Home Assistant or the web page |
-| BOOT, short press | Backlight 100% -> 50% -> 20% -> 100% (on, if it was off) |
-| BOOT, hold 2 s | Test Mixed |
+| BOOT, short press (under 1 s) | Backlight 100% -> 50% -> 20% -> 100% (on, if it was off); any other level steps down |
+| BOOT, hold 2 s | Test Mixed, once the 2 s are up |
+| UTC Offset, Daylight Saving | Fallback time zone, used until Home Assistant first syncs its own; kept across reboots |
+
+The fallback is a standard-time offset from UTC (hours, east positive, in
+quarter hours) and a daylight-saving rule: none, US / Canada (second Sunday
+of March to first Sunday of November, 02:00), Europe (last Sunday of March
+to last Sunday of October, 01:00 UTC) or Australia south-east (first Sunday
+of October to first Sunday of April). ESPHome cannot parse a time-zone name
+on the device, so these are turned into rules there. Once Home Assistant has
+sent a time zone that differs from the fallback, its time zone stays until
+the next reboot, even if Home Assistant goes away; changes to the fallback
+then wait for a reboot without Home Assistant. Home Assistant before 2026.3
+sends no time zone, so with it the fallback stays in use and editable.
 
 Test patterns recolour only cells holding a value; `--` and `----` keep their
 real state, so a test page never shows a missing reading as a measurement.
@@ -214,14 +235,32 @@ state that lasts only until the first reading.
 
 ## 7. Updates
 
-The display's `update_interval` is 1 s: the lambda draws the whole page from
-the current sensor states every second. There is no change detection,
-deadline or refresh guard; an LCD needs none.
+The display has `update_interval: never`; the `redraw` script draws the
+whole page from the current states when something on it changes:
 
-Each update sends the whole 108,800-byte frame (the driver's dirty box does
-not compare pixels): about 22 ms of SPI at 40 MHz plus drawing, a few per
-cent of the main loop. The panel has no tearing-effect line, but an
-unchanged page repaints with the same pixels, so nothing is visible.
+- a SEN65 reading arrives, or one times out (NaN);
+- a test page starts or ends;
+- the fallback time zone is applied, or Home Assistant's takes over (the
+  header time can change).
+
+A request draws 50 ms later, so one batch of readings lands in one page, and
+never sooner than 1 s after the previous page; requests while one is pending
+share it. A 30 s interval requests a redraw too, for changes no event
+reports: the start-up wait running out (SENSOR MISSING) and `sen6x` failing
+or recovering. So the page is drawn a few times a minute, never more than
+once a second.
+
+Each page sends the whole 108,800-byte frame (the driver's dirty box does not
+compare pixels): about 22 ms of SPI at 40 MHz plus drawing. The panel has no
+tearing-effect line; an unchanged area repaints with the same pixels, so
+nothing is visible.
+
+Between pages the CPU idles. `power_management` (ESP-IDF dynamic frequency
+scaling) drops the clock to 80 MHz when idle and raises it to 240 MHz under
+load; idle time is spent waiting for an interrupt, and Wi-Fi uses modem
+sleep. Automatic light sleep is not used: ESPHome's backlight PWM runs from
+the APB clock, which light sleep stops. 80 MHz is the floor because below it
+the APB clock drops too, changing PWM, SPI and I2C timing.
 
 ## 8. Configuration
 
@@ -232,7 +271,8 @@ Substitutions in `cyd-air.base.yaml` (an entry point can override them):
 | `title` | `INDOOR AIR` | ASCII, up to 16 characters; no `"` or `\` |
 | `fahrenheit` | `false` | `true` for °F |
 | `display_rotation` | `90` | `270` turns the page the other way up |
-| `timezone` | `America/New_York` | also selectable at run time |
+| `utc_offset` | `-5` | first-boot fallback offset (3.4) |
+| `daylight_saving` | `US / Canada` | first-boot fallback rule (3.4) |
 | `font_dir` | `fonts/terminus` | a path, or a URL (Device Builder uses GitHub) |
 
 Bands are the `analog_threshold` thresholds; the 180 s staleness is the
@@ -244,9 +284,11 @@ at compile time.
 ## 9. Testing
 
 On the panel. `cyd-air.panel-test.yaml` checks orientation, offset, colours,
-the I2C bus and the repaint time first. Then the Test Mixed and Test High
-buttons show every state colour with live readings, and unplugging the
-SEN65 shows SENSOR ERROR.
+the I2C bus and the repaint time first; a repaint over 50 ms makes ESPHome
+log "took a long time" each time a page is drawn. Then the Test Mixed and Test High buttons show
+every state colour with live readings, and unplugging the SEN65 shows
+SENSOR ERROR once its readings time out and a read has failed: up to about
+four minutes.
 
 The renders made for the first implementation (a host-tested renderer, git
 history before the switch to native components) show the same layout and

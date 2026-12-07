@@ -284,11 +284,14 @@ this repo at the same `ref`. Substitutions in that file (`device_name`,
 
 The esk1 air epaper dashboard on a Guition ESP32-1732S019: an ESP32-S3 with a
 built-in 1.9" 170x320 ST7789 IPS LCD, shown landscape at 320x170 in a dark
-theme. It reads an SEN65 every 60 s and redraws the page every second. The
-page is built from ESPHome's own components (Terminus bitmap fonts, colours,
-sensor filters, threshold binary sensors and one display lambda), with no
-custom component for it. The values, colour bands and sensor-error rules
-match esk1 air epaper; the layout and colours are in
+theme. It reads an SEN65 every 60 s and redraws the page when it changes
+(at most once a second, and every 30 s regardless), idling the CPU at a
+lower clock in between. The page is built from ESPHome's own components
+(Terminus bitmap fonts, colours, sensor filters, threshold binary sensors and
+one display lambda), with no custom components. It uses Home Assistant's timezone, sent with each time
+sync, or a UTC offset and daylight-saving rule set on its web page when Home
+Assistant isn't there. The values, colour bands and sensor-error rules
+follow esk1 air epaper; the layout and colours are in
 [docs/cyd-dashboard-specification.md](cyd-air/docs/cyd-dashboard-specification.md).
 
 ### Hardware
@@ -308,11 +311,10 @@ pins, and the ESP32-S3's internal ones are too weak for a cabled sensor.
 
 ```
 cyd-air/
-├── cyd-air.base.yaml             # the whole device, except where components come from
-├── cyd-air.yaml                  # entry point for this repo: base + ./components
+├── cyd-air.base.yaml             # the whole device, except where the fonts come from
+├── cyd-air.yaml                  # entry point for this repo: base + ./fonts
 ├── cyd-air.panel-test.yaml       # bring-up test: orientation, offset, colours, I2C
-├── examples/device-builder.yaml  # entry point for Device Builder: base + components from GitHub
-├── components/timezone_select/   # runtime timezone choice
+├── examples/device-builder.yaml  # entry point for Device Builder: base + fonts from GitHub
 └── fonts/terminus/               # Terminus BDF fonts (SIL OFL)
 ```
 
