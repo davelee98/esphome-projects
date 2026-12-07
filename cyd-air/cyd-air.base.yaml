@@ -3,7 +3,7 @@
 #   S3 module -> ESP32-S3-WROOM-1 N16R8, ESP-IDF
 #   LCD       -> SPI: SCK GPIO12, MOSI GPIO13, CS GPIO10, DC GPIO11, RST GPIO1
 #   Backlight -> GPIO14 (AO3402 MOSFET, high = on), dimmable
-#   SEN65     -> I2C on header P1: SDA GPIO4 (P1-10), SCL GPIO5 (P1-9),
+#   SEN65     -> I2C on header P1: SDA GPIO6 (P1-8), SCL GPIO7 (P1-7),
 #                3.3V-ESP (P1-11), GND (P1-12). Fit 4.7 kOhm pull-ups from
 #                SDA and SCL to 3.3 V: the board has none on these pins.
 #   BOOT      -> GPIO0: short press cycles the backlight brightness,
@@ -172,8 +172,8 @@ spi:
 # pull-ups (about 45 kOhm) are too weak for a cabled sensor.
 i2c:
   - id: i2c_bus
-    sda: GPIO4
-    scl: GPIO5
+    sda: GPIO6
+    scl: GPIO7
     frequency: 100kHz
 
 output:

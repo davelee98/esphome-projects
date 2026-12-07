@@ -8,6 +8,9 @@ ESPHome's built-in display driver instead of a BLE e-paper label.
 Decisions: landscape 320x170, dark theme, an independent copy of the
 dashboard code (no shared directory with esk1-air-epaper).
 
+**Update:** the SEN65 moved to I2C SDA GPIO6 (P1-8), SCL GPIO7 (P1-7);
+the pin tables below still show GPIO4/5.
+
 **Update, after the first implementation:** the custom `cyd_dashboard`
 component described below (model, renderer, redraw policy, generated fonts,
 host tests) was built, then replaced with ESPHome's own components: BDF fonts

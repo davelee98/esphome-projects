@@ -29,7 +29,7 @@ from the lambda's comments.
 
 See `implementation-plan.md` section 3 for the schematic-checked pin map.
 In short: ST7789 over SPI (SCK 12, MOSI 13, CS 10, DC 11, RST 1) at 40 MHz,
-backlight on GPIO14 (PWM), SEN65 on I2C GPIO4/5 with external 4.7 kΩ
+backlight on GPIO14 (PWM), SEN65 on I2C GPIO6/7 with external 4.7 kΩ
 pull-ups, logs on UART0 through the CH340C.
 
 ## 3. Behaviour
