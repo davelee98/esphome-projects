@@ -2,10 +2,10 @@
 # dashboard), with nothing copied from this repo.
 #
 # 1. In Device Builder: New Device, name it, choose ESP32-S3, skip the first
-#    install, then Edit. Copy two values from the generated file: the api
-#    encryption key and the wifi ap password. Replace the whole file with
-#    this one and paste those two values into the api: and wifi: blocks at
-#    the bottom. Set device_name below to the name you gave the device.
+#    install, then Edit. Copy the api encryption key from the generated
+#    file. Replace the whole file with this one and paste the key into the
+#    api: block at the bottom. Set device_name below to the name you gave
+#    the device.
 # 2. Device Builder's Secrets (top-right menu) need wifi_ssid and
 #    wifi_password; the wizard normally adds them already.
 # 3. Install. Device Builder must run ESPHome 2026.11.0 or newer. The first
@@ -38,20 +38,24 @@ packages:
     url: https://github.com/davelee98/esphome-projects
     ref: main
     files: [cyd-air/cyd-air.base.yaml]
-    refresh: 1d
+    refresh: 0s
 
-# The two settings that belong to this device and not to the package. Paste
-# the values the wizard generated (or make your own: the key is 32 random
-# bytes in base64, e.g. openssl rand -base64 32; the hotspot password is at
-# least 8 characters). Home Assistant asks for this key when it adds the
-# device.
+# The setting that belongs to this device and not to the package. Paste the
+# key the wizard generated (or make your own: 32 random bytes in base64,
+# e.g. openssl rand -base64 32). Home Assistant asks for this key when it
+# adds the device.
 api:
   encryption:
     key: "PASTE-THE-GENERATED-KEY-HERE"
 
 wifi:
-  ap:
-    password: "PASTE-THE-GENERATED-PASSWORD"
+  ssid: !secret wifi_ssid
+  password: !secret wifi_password
+  # The fallback hotspot ("<device_name> Fallback Hotspot") is open: anyone
+  # nearby can join it while the device is off your Wi-Fi. For a password
+  # (8+ characters), add:
+  # ap:
+  #   password: "..."
 
 # Any other key added here merges into the package and wins over it, e.g.:
 # logger:
